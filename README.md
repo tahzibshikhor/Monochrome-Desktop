@@ -66,7 +66,7 @@
       <sub><strong>Sidebar Lyrics Drawer</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="screenshots/connect-device.png" alt="Cross-device Connect popover" width="100%" /><br />
+      <img src="screenshots/connected-device.png" alt="Cross-device Connect popover" width="100%" /><br />
       <sub><strong>Cross-Device Connect Popover</strong></sub>
     </td>
   </tr>
