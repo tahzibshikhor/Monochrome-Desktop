@@ -1,0 +1,62 @@
+{
+  "name": "monochrome-desktop",
+  "productName": "Monochrome",
+  "version": "0.2.29",
+  "description": "Monochrome Music Desktop Client (Linux AppImage built from Monochrome Mobile core)",
+  "main": "main.js",
+  "author": "Monochrome Desktop Port",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "electron .",
+    "build:appimage": "electron-builder --linux AppImage"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "st.monochrome.desktop",
+    "productName": "Monochrome",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "challenge-preload.js",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "bin/mono-desktop-bridge",
+        "to": "bin/mono-desktop-bridge"
+      }
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "category": "AudioVideo;Audio;Music;",
+      "synopsis": "Lossless music streaming client",
+      "desktop": {
+        "entry": {
+          "Name": "Monochrome",
+          "Comment": "Monochrome Music Desktop Client",
+          "Categories": "AudioVideo;Audio;Music;",
+          "StartupWMClass": "Monochrome"
+        }
+      }
+    },
+    "appImage": {
+      "artifactName": "Monochrome-${version}-x86_64.AppImage"
+    }
+  }
+}
