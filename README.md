@@ -56,17 +56,17 @@
       <sub><strong>Home &amp; Jump back in</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="screenshots/focus-mode.png" alt="Full-screen Focus Mode with synced lyrics" width="100%" /><br />
+      <img src="screenshots/focus.png" alt="Full-screen Focus Mode with synced lyrics" width="100%" /><br />
       <sub><strong>Focus Mode &amp; Synced Lyrics</strong></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="screenshots/lyrics-drawer.png" alt="Sidebar Lyrics drawer" width="100%" /><br />
+      <img src="screenshots/sidebar-lyrics.png" alt="Sidebar Lyrics drawer" width="100%" /><br />
       <sub><strong>Sidebar Lyrics Drawer</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="screenshots/connect-devices.png" alt="Cross-device Connect popover" width="100%" /><br />
+      <img src="screenshots/connect-device.png" alt="Cross-device Connect popover" width="100%" /><br />
       <sub><strong>Cross-Device Connect Popover</strong></sub>
     </td>
   </tr>
