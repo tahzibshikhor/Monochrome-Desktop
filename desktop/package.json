@@ -2,13 +2,14 @@
   "name": "monochrome-desktop",
   "productName": "Monochrome",
   "version": "0.2.30",
-  "description": "Monochrome Music Desktop Client (Linux AppImage built from Monochrome Mobile core)",
+  "description": "Unofficial Linux & Windows x64 desktop client for Monochrome Music",
   "main": "main.js",
   "author": "Monochrome Desktop Port",
   "license": "Apache-2.0",
   "scripts": {
     "start": "electron .",
-    "build:appimage": "electron-builder --linux AppImage"
+    "build:appimage": "electron-builder --linux AppImage",
+    "build:win": "electron-builder --win zip --x64"
   },
   "dependencies": {},
   "devDependencies": {
@@ -27,12 +28,6 @@
       "challenge-preload.js",
       "renderer/**/*",
       "assets/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "bin/mono-desktop-bridge",
-        "to": "bin/mono-desktop-bridge"
-      }
     ],
     "linux": {
       "target": [
@@ -53,10 +48,34 @@
           "Categories": "AudioVideo;Audio;Music;",
           "StartupWMClass": "Monochrome"
         }
-      }
+      },
+      "extraResources": [
+        {
+          "from": "bin/mono-desktop-bridge",
+          "to": "bin/mono-desktop-bridge"
+        }
+      ]
     },
     "appImage": {
       "artifactName": "Monochrome-${version}-x86_64.AppImage"
+    },
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "bin/mono-desktop-bridge.exe",
+          "to": "bin/mono-desktop-bridge.exe"
+        }
+      ]
     }
   }
 }

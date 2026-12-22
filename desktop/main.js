@@ -29,10 +29,11 @@ let challengeUrl = 'https://monochrome.st/challenge';
 let currentApiRoot = 'https://conductor.monochrome.st';
 
 function getBridgePath() {
+  const exeName = process.platform === 'win32' ? 'mono-desktop-bridge.exe' : 'mono-desktop-bridge';
   if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'bin', 'mono-desktop-bridge');
+    return path.join(process.resourcesPath, 'bin', exeName);
   }
-  return path.join(__dirname, 'bin', 'mono-desktop-bridge');
+  return path.join(__dirname, 'bin', exeName);
 }
 
 function startBridge() {
@@ -42,6 +43,7 @@ function startBridge() {
 
   bridge = spawn(binPath, ['--data-dir', dataDir], {
     stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   });
 
   const rl = readline.createInterface({ input: bridge.stdout });
@@ -170,8 +172,11 @@ function createWindow() {
 app.whenReady().then(() => {
   // Handle mono-local://<encoded-path> for offline audio files
   protocol.handle('mono-local', (request) => {
-    const raw = request.url.replace(/^mono-local:\/\//, '');
-    const filePath = decodeURIComponent(raw);
+    let raw = request.url.replace(/^mono-local:\/\//, '');
+    let filePath = decodeURIComponent(raw);
+    if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(filePath)) {
+      filePath = filePath.slice(1);
+    }
     return net.fetch(pathToFileURL(filePath).toString());
   });
 
@@ -270,7 +275,7 @@ function httpGetJsonOnce(urlStr, timeoutMs = 8000, redirectsLeft = 3) {
         headers: {
           'Accept': 'application/json',
           'Connection': 'close',
-          'User-Agent': 'Monochrome-Desktop/0.2.30 (Linux x86_64)',
+          'User-Agent': process.platform === 'win32' ? 'Monochrome-Desktop/0.2.30 (Windows x86_64)' : 'Monochrome-Desktop/0.2.30 (Linux x86_64)',
         },
       },
       (res) => {
