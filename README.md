@@ -7,7 +7,7 @@
   </p>
   <p>
     <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v0.2.29-1db954?style=for-the-badge" alt="Latest Release v0.2.29" />
+      <img src="https://img.shields.io/badge/Release-v0.2.30-1db954?style=for-the-badge" alt="Latest Release v0.2.29" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Linux%20x86__64%20(AppImage)-222222?style=for-the-badge" alt="Platform Linux x86_64" />
     <img src="https://img.shields.io/badge/Audio-Lossless%20FLAC-111111?style=for-the-badge" alt="Lossless FLAC" />
