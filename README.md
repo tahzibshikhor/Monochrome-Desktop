@@ -1,5 +1,3 @@
-<!-- GitHub-ready README HTML (safe to paste directly into README.md or rename/view as HTML) -->
-
 <div align="center">
   <img src="desktop/assets/icon.png" alt="Monochrome Desktop Logo" width="88" height="88" />
   <h1>Monochrome Desktop</h1>
@@ -8,7 +6,7 @@
     Powered by <strong>Electron 33</strong> and the native Rust <strong><code>mono_core</code></strong> bridge · Built with AI assistance
   </p>
   <p>
-    <a href="https://github.com/tahzibshikhor/Monochrome_Linux/releases/latest">
+    <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">
       <img src="https://img.shields.io/badge/Release-v0.2.29-1db954?style=for-the-badge" alt="Latest Release v0.2.29" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Linux%20x86__64%20(AppImage)-222222?style=for-the-badge" alt="Platform Linux x86_64" />
@@ -48,7 +46,6 @@
 </ul>
 
 <h2 id="screenshots">Screenshots</h2>
-<p><em>Replace the placeholder paths below with screenshots uploaded to a <code>screenshots/</code> folder in this repository (or drag-and-drop images directly into GitHub's README editor).</em></p>
 <table>
   <tr>
     <td align="center" width="50%">
@@ -74,7 +71,7 @@
 
 <h2 id="usage--installation">Usage &amp; Installation</h2>
 <ol>
-  <li>Download <strong><code>Monochrome-0.2.29-x86_64.AppImage</code></strong> from the <a href="https://github.com/tahzibshikhor/Monochrome_Linux/releases/latest">Releases</a> page.</li>
+  <li>Download <strong><code>Monochrome-0.2.29-x86_64.AppImage</code></strong> from the <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">Releases</a> page.</li>
   <li>Make it executable and launch it:</li>
 </ol>
 <pre><code>chmod +x Monochrome-0.2.29-x86_64.AppImage
@@ -124,8 +121,8 @@
 <h3>1. Compile the native Rust bridge</h3>
 <p>Inside the upstream <code>mobile-0.2.18</code> source tree, apply <code>rust-bridge/lib.rs</code> and <code>rust-bridge/mono-desktop-bridge.rs</code>, then build:</p>
 <pre><code>cargo build --release --manifest-path core/Cargo.toml --bin mono-desktop-bridge
-mkdir -p /path/to/Monochrome_Linux/desktop/bin
-cp core/target/release/mono-desktop-bridge /path/to/Monochrome_Linux/desktop/bin/mono-desktop-bridge</code></pre>
+mkdir -p /path/to/Monochrome-Linux/desktop/bin
+cp core/target/release/mono-desktop-bridge /path/to/Monochrome-Linux/desktop/bin/mono-desktop-bridge</code></pre>
 
 <h3>2. Build the Electron AppImage</h3>
 <pre><code>cd desktop
