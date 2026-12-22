@@ -9,7 +9,7 @@
 
 ### Install
 ```bash
-chmod +x Monochrome-0.2.29-x86_64.AppImage
-./Monochrome-0.2.29-x86_64.AppImage
+chmod +x Monochrome-0.2.30-x86_64.AppImage
+./Monochrome-0.2.30-x86_64.AppImage
 ```
 *(No FUSE2? Add `--appimage-extract-and-run`.)*
