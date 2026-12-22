@@ -74,10 +74,10 @@
   <li>Download <strong><code>Monochrome-0.2.29-x86_64.AppImage</code></strong> from the <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">Releases</a> page.</li>
   <li>Make it executable and launch it:</li>
 </ol>
-<pre><code>chmod +x Monochrome-0.2.29-x86_64.AppImage
+<pre><code>chmod +x Monochrome-0.2.30-x86_64.AppImage
 ./Monochrome-0.2.29-x86_64.AppImage</code></pre>
 <p>If your Linux distribution does not have FUSE2 installed:</p>
-<pre><code>./Monochrome-0.2.29-x86_64.AppImage --appimage-extract-and-run</code></pre>
+<pre><code>./Monochrome-0.2.30-x86_64.AppImage --appimage-extract-and-run</code></pre>
 
 <details>
   <summary><strong>Cross-Device Playback (Connect) Setup</strong></summary>
