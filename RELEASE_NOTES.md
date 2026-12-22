@@ -17,7 +17,7 @@ chmod +x Monochrome-0.2.30-x86_64.AppImage
 
 *(No FUSE2? Add `--appimage-extract-and-run`.)*
 
-Windows (x64 Portable)
+**Windows (x64 Portable)**
 
 Download and extract Monochrome-0.2.30-Windows-x64.zip.
 Run Monochrome.exe.
