@@ -6,7 +6,7 @@
     Powered by <strong>Electron 33</strong> and the native Rust <strong><code>mono_core</code></strong> bridge · Built with AI assistance
   </p>
   <p>
-    <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">
+    <a href="https://github.com/tahzibshikhor/Monochrome-Desktop/releases/latest">
       <img src="https://img.shields.io/badge/Release-v0.2.30-1db954?style=for-the-badge" alt="Latest Release v0.2.30" />
     </a>
     <img src="https://img.shields.io/badge/Linux-x86__64%20AppImage-222222?style=for-the-badge" alt="Linux x86_64 AppImage" />
@@ -72,7 +72,7 @@
 </table>
 
 <h2 id="usage--installation">Usage &amp; Installation</h2>
-<p>Download the latest release from the <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">Releases</a> page.</p>
+<p>Download the latest release from the <a href="https://github.com/tahzibshikhor/Monochrome-Desktop/releases/latest">Releases</a> page.</p>
 
 <h3>Linux (x86_64 AppImage)</h3>
 <ol>
@@ -135,11 +135,11 @@
 <p>Inside the upstream <code>mobile-0.2.18</code> source tree, apply <code>rust-bridge/lib.rs</code> and <code>rust-bridge/mono-desktop-bridge.rs</code>, then build:</p>
 <p><strong>Linux:</strong></p>
 <pre><code>cargo build --release --manifest-path core/Cargo.toml --bin mono-desktop-bridge
-mkdir -p /path/to/Monochrome-Linux/desktop/bin
-cp core/target/release/mono-desktop-bridge /path/to/Monochrome-Linux/desktop/bin/mono-desktop-bridge</code></pre>
+mkdir -p /path/to/Monochrome-Desktop/desktop/bin
+cp core/target/release/mono-desktop-bridge /path/to/Monochrome-Desktop/desktop/bin/mono-desktop-bridge</code></pre>
 <p><strong>Windows (cross-compile from Linux):</strong></p>
 <pre><code>CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix \
 cargo build --release --target x86_64-pc-windows-gnu --manifest-path core/Cargo.toml --bin mono-desktop-bridge
-cp core/target/x86_64-pc-windows-gnu/release/mono-desktop-bridge.exe /path/to/Monochrome-Linux/desktop/bin/mono-desktop-bridge.exe</code></pre>
+cp core/target/x86_64-pc-windows-gnu/release/mono-desktop-bridge.exe /path/to/Monochrome-Desktop/desktop/bin/mono-desktop-bridge.exe</code></pre>
 
 <h3>2. Build the Electron package</h3>
