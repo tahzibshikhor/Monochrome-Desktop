@@ -1,4 +1,4 @@
-## Monochrome Desktop v0.2.29
+## Monochrome Desktop v0.2.30
 
 ### Highlights
 - **Repeat search fix:** Unified Enter keydown and form submit behind a single deduplicated trigger (`triggerSearchNow`) with an IME composition guard, resetting stale search state cleanly on every new query.
