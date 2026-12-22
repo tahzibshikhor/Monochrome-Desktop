@@ -270,7 +270,7 @@ function httpGetJsonOnce(urlStr, timeoutMs = 8000, redirectsLeft = 3) {
         headers: {
           'Accept': 'application/json',
           'Connection': 'close',
-          'User-Agent': 'Monochrome-Desktop/0.2.29 (Linux x86_64)',
+          'User-Agent': 'Monochrome-Desktop/0.2.30 (Linux x86_64)',
         },
       },
       (res) => {

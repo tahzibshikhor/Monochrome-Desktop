@@ -1,7 +1,7 @@
 {
   "name": "monochrome-desktop",
   "productName": "Monochrome",
-  "version": "0.2.29",
+  "version": "0.2.30",
   "description": "Monochrome Music Desktop Client (Linux AppImage built from Monochrome Mobile core)",
   "main": "main.js",
   "author": "Monochrome Desktop Port",

@@ -83,6 +83,97 @@ const preloadAudio = $('#audio-preload');
 let preloaded = null; // { trackId, quality, stream, srcUrl, lyrics }
 let preloadInFlight = null; // trackId currently preloading
 let nextShuffledIndex = null;
+let lastPlaybackSaveAt = 0;
+let pendingRestorePosition = 0;
+let restoredNeedsStreamLoad = false;
+
+function saveVolumeState(pct, muted = audio.muted) {
+  try {
+    localStorage.setItem('mono.volume', String(Math.max(0, Math.min(100, Math.round(pct)))));
+    localStorage.setItem('mono.muted', muted ? '1' : '0');
+  } catch {}
+}
+
+function savePlaybackState(force = false) {
+  const now = Date.now();
+  if (!force && now - lastPlaybackSaveAt < 2000) return;
+  lastPlaybackSaveAt = now;
+  try {
+    const tr = currentTrack();
+    if (!tr || !state.queue.length) return;
+    const pos = restoredNeedsStreamLoad
+      ? Number(pendingRestorePosition || 0)
+      : Number(audio.currentTime || 0);
+    const dur = isFinite(audio.duration) && audio.duration > 0
+      ? Number(audio.duration)
+      : Number(tr.duration || (tr.durationMs ? tr.durationMs / 1000 : 0) || 0);
+    // Keep up to 100 tracks centered around queueIndex
+    let start = 0;
+    let q = state.queue;
+    let idx = state.queueIndex;
+    if (q.length > 100) {
+      start = Math.max(0, Math.min(idx - 25, q.length - 100));
+      q = q.slice(start, start + 100);
+      idx = idx - start;
+    }
+    const payload = {
+      queue: q,
+      queueIndex: idx,
+      position: Math.max(0, pos),
+      duration: Math.max(0, dur),
+      shuffle: Boolean(state.shuffle),
+      repeat: state.repeat || 'off',
+      savedAt: now,
+    };
+    localStorage.setItem('mono.playbackState', JSON.stringify(payload));
+  } catch {}
+}
+
+function restorePlaybackState() {
+  try {
+    const raw = localStorage.getItem('mono.playbackState');
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || !Array.isArray(saved.queue) || !saved.queue.length) return;
+    const idx = Math.max(0, Math.min(Number(saved.queueIndex || 0), saved.queue.length - 1));
+    const tr = saved.queue[idx];
+    if (!tr || !tr.id) return;
+
+    state.queue = saved.queue;
+    state.queueIndex = idx;
+    state.shuffle = Boolean(saved.shuffle);
+    state.repeat = ['off', 'all', 'one'].includes(saved.repeat) ? saved.repeat : 'off';
+    pendingRestorePosition = Math.max(0, Number(saved.position || 0));
+    restoredNeedsStreamLoad = true;
+
+    const btnShuf = $('#btn-shuffle');
+    const fShuf = $('#focus-shuffle');
+    if (btnShuf) btnShuf.classList.toggle('active', state.shuffle);
+    if (fShuf) fShuf.classList.toggle('active', state.shuffle);
+    const btnRep = $('#btn-repeat');
+    const fRep = $('#focus-repeat');
+    if (btnRep) {
+      btnRep.classList.toggle('active', state.repeat !== 'off');
+      btnRep.title = `Repeat: ${state.repeat}`;
+    }
+    if (fRep) fRep.classList.toggle('active', state.repeat !== 'off');
+
+    updatePlayerUI();
+    updateFocusUI();
+
+    const dur = Number(saved.duration || tr.duration || (tr.durationMs ? tr.durationMs / 1000 : 0) || 0);
+    const pos = Math.min(dur > 0 ? dur : pendingRestorePosition, pendingRestorePosition);
+    const curStr = fmtTime(pos);
+    const durStr = fmtTime(dur);
+    if ($('#time-current')) $('#time-current').textContent = curStr;
+    if ($('#focus-time-cur')) $('#focus-time-cur').textContent = curStr;
+    if ($('#time-duration')) $('#time-duration').textContent = durStr;
+    if ($('#focus-time-dur')) $('#focus-time-dur').textContent = durStr;
+    if (dur > 0) {
+      syncSeekSliders(Math.round((pos / dur) * 1000));
+    }
+  } catch {}
+}
 let seeking = false;
 let toastTimer = null;
 let rafLyricsId = null;
@@ -291,13 +382,15 @@ async function playTrackList(tracks, startIndex = 0) {
   await loadCurrentTrack(true);
 }
 
-async function loadCurrentTrack(autoplay = true) {
+async function loadCurrentTrack(autoplay = true, startAtSec = 0) {
   const track = currentTrack();
   if (!track) return;
 
   const quality = (state.library.quality || 'LOSSLESS').toLowerCase();
   const hit = preloaded && preloaded.trackId === track.id && preloaded.quality === quality ? preloaded : null;
   resetPreload();
+  restoredNeedsStreamLoad = false;
+  savePlaybackState(true);
 
   updatePlayerUI();
   updateFocusUI();
@@ -372,6 +465,16 @@ async function loadCurrentTrack(autoplay = true) {
 
     audio.src = srcUrl;
     audio.load();
+    if (startAtSec > 0) {
+      const seekToSaved = () => {
+        if (isFinite(audio.duration) && audio.duration > 0) {
+          audio.currentTime = Math.min(startAtSec, Math.max(0, audio.duration - 0.5));
+        }
+        audio.removeEventListener('loadedmetadata', seekToSaved);
+      };
+      if (audio.readyState >= 1) seekToSaved();
+      else audio.addEventListener('loadedmetadata', seekToSaved);
+    }
     if (autoplay) {
       await audio.play();
       window.mono.call('library.record_play', { track }).catch(() => {});
@@ -444,6 +547,13 @@ async function playPrev() {
 
 function togglePlay() {
   if (!currentTrack()) return;
+  if (restoredNeedsStreamLoad || !audio.src) {
+    const pos = pendingRestorePosition;
+    pendingRestorePosition = 0;
+    restoredNeedsStreamLoad = false;
+    loadCurrentTrack(true, pos);
+    return;
+  }
   if (audio.paused) {
     if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
     audio.play().catch(() => {});
@@ -2164,7 +2274,7 @@ function renderSettings(root) {
           <button id="btn-save-api" class="btn btn-primary">Save API Root</button>
           <button id="btn-reset-api" class="btn">Reset Default</button>
         </div>
-        <div style="margin-top:16px;font-size:12px;color:#666;">Monochrome Desktop v0.2.29 · Powered by native Rust <code>mono_core</code></div>
+        <div style="margin-top:16px;font-size:12px;color:#666;">Monochrome Desktop v0.2.30 · Powered by native Rust <code>mono_core</code></div>
       </div>
     </div>`;
 
@@ -2485,6 +2595,7 @@ function bindGlobalControls() {
     resetPreload();
     $('#btn-shuffle').classList.toggle('active', state.shuffle);
     $('#focus-shuffle').classList.toggle('active', state.shuffle);
+    savePlaybackState(true);
   };
   const doRepeat = () => {
     const order = ['off', 'all', 'one'];
@@ -2493,11 +2604,14 @@ function bindGlobalControls() {
     $('#btn-repeat').classList.toggle('active', state.repeat !== 'off');
     $('#focus-repeat').classList.toggle('active', state.repeat !== 'off');
     $('#btn-repeat').title = `Repeat: ${state.repeat}`;
+    savePlaybackState(true);
     toast(`Repeat: ${state.repeat}`);
   };
   const doMute = () => {
     audio.muted = !audio.muted;
-    syncVolumeSliders(Math.round(audio.volume * 100));
+    const pct = Math.round(audio.volume * 100);
+    syncVolumeSliders(pct);
+    saveVolumeState(pct, audio.muted);
   };
 
   $('#btn-play').onclick = togglePlay;
@@ -2631,23 +2745,35 @@ function bindGlobalControls() {
   bindSeek($('#focus-seek-bar'));
   syncSeekSliders(0);
 
-  // Volume sliders (both bottom bar and Focus Mode)
-  audio.volume = 0.9;
+  // Volume sliders (both bottom bar and Focus Mode) with persistence
+  let initialVolPct = 90;
+  let initialMuted = false;
+  try {
+    const savedVol = localStorage.getItem('mono.volume');
+    if (savedVol !== null) {
+      const parsed = Number(savedVol);
+      if (isFinite(parsed)) initialVolPct = Math.max(0, Math.min(100, Math.round(parsed)));
+    }
+    initialMuted = localStorage.getItem('mono.muted') === '1';
+  } catch {}
+  audio.volume = initialVolPct / 100;
+  audio.muted = initialMuted;
   const bindVol = (el) => {
     el.oninput = () => {
       audio.muted = false;
       const pct = Number(el.value);
       audio.volume = pct / 100;
       syncVolumeSliders(pct);
+      saveVolumeState(pct, false);
     };
   };
   bindVol($('#volume-bar'));
   bindVol($('#focus-volume-bar'));
-  syncVolumeSliders(90);
+  syncVolumeSliders(initialVolPct);
 
   // Audio events
   audio.addEventListener('play', () => { updatePlayStateIcons(true); startLyricsLoop(); reportConnectPlayback(true); });
-  audio.addEventListener('pause', () => { updatePlayStateIcons(false); reportConnectPlayback(false); });
+  audio.addEventListener('pause', () => { updatePlayStateIcons(false); reportConnectPlayback(false); savePlaybackState(true); });
   audio.addEventListener('timeupdate', () => {
     const curStr = fmtTime(audio.currentTime);
     $('#time-current').textContent = curStr;
@@ -2658,6 +2784,7 @@ function bindGlobalControls() {
       $('#focus-time-dur').textContent = durStr;
       if (!seeking) syncSeekSliders(Math.round((audio.currentTime / audio.duration) * 1000));
       maybePreloadNext();
+      savePlaybackState(false);
     }
   });
   audio.addEventListener('ended', () => playNext(true));
@@ -2777,7 +2904,9 @@ function handleConnectCommand(action, value) {
   } else if (action === 'volume' && typeof value === 'number' && isFinite(value)) {
     const v = Math.max(0, Math.min(1, value));
     audio.volume = v;
-    syncVolumeSliders(Math.round(v * 100));
+    const pct = Math.round(v * 100);
+    syncVolumeSliders(pct);
+    saveVolumeState(pct, audio.muted);
   }
   setTimeout(() => reportConnectPlayback(false), 180);
 }
@@ -2937,6 +3066,7 @@ async function boot() {
     updateBadges();
     navigate({ name: 'home' });
 
+    restorePlaybackState();
     window.mono.call('home.ensure', {}).catch(() => {});
     syncConnectSession();
     renderConnectUI();
@@ -2944,5 +3074,10 @@ async function boot() {
     $('#view-container').innerHTML = `<div class="empty-state"><h3>Failed to initialize Monochrome Core</h3><p>${esc(err.message || err)}</p></div>`;
   }
 }
+
+window.addEventListener('beforeunload', () => {
+  savePlaybackState(true);
+  saveVolumeState(Math.round(audio.volume * 100), audio.muted);
+});
 
 boot();
