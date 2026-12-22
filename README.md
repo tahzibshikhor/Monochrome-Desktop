@@ -2,14 +2,15 @@
   <img src="desktop/assets/icon.png" alt="Monochrome Desktop Logo" width="88" height="88" />
   <h1>Monochrome Desktop</h1>
   <p>
-    <strong>Unofficial Linux x86_64 desktop client for Monochrome Music</strong><br />
+    <strong>Unofficial Linux &amp; Windows x64 desktop client for Monochrome Music</strong><br />
     Powered by <strong>Electron 33</strong> and the native Rust <strong><code>mono_core</code></strong> bridge · Built with AI assistance
   </p>
   <p>
     <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v0.2.30-1db954?style=for-the-badge" alt="Latest Release v0.2.29" />
+      <img src="https://img.shields.io/badge/Release-v0.2.30-1db954?style=for-the-badge" alt="Latest Release v0.2.30" />
     </a>
-    <img src="https://img.shields.io/badge/Platform-Linux%20x86__64%20(AppImage)-222222?style=for-the-badge" alt="Platform Linux x86_64" />
+    <img src="https://img.shields.io/badge/Linux-x86__64%20AppImage-222222?style=for-the-badge" alt="Linux x86_64 AppImage" />
+    <img src="https://img.shields.io/badge/Windows-x64%20Portable-222222?style=for-the-badge" alt="Windows x64 Portable" />
     <img src="https://img.shields.io/badge/Audio-Lossless%20FLAC-111111?style=for-the-badge" alt="Lossless FLAC" />
   </p>
   <p>
@@ -24,9 +25,9 @@
 
 <h2>Description</h2>
 <p>
-  <strong>Monochrome Desktop</strong> brings Monochrome Music to Linux desktops as a self-contained AppImage.
+  <strong>Monochrome Desktop</strong> brings Monochrome Music to Linux and Windows desktops as a self-contained AppImage or portable ZIP.
   It pairs a dark, minimal Electron interface with the native Rust <code>mono_core</code> engine to deliver
-  lossless FLAC streaming, offline downloads, synchronized lyrics, and real-time cross-device playback handoff.
+  lossless FLAC streaming, offline downloads, synchronized lyrics, persistent playback state, and real-time cross-device playback handoff.
 </p>
 <p>
   <em>Note: This is an unofficial community desktop port created with AI assistance on top of Monochrome's upstream Rust core.</em>
@@ -35,6 +36,7 @@
 <h2 id="features">Features</h2>
 <ul>
   <li><strong>Lossless Streaming &amp; Offline Downloads:</strong> Play FLAC streams and cache tracks locally for offline listening.</li>
+  <li><strong>Remembers Playback &amp; Volume:</strong> Automatically saves your last playing track, queue, playback position, shuffle/repeat mode, volume percentage, and mute state across restarts.</li>
   <li><strong>Cross-Device Connect Playback:</strong> Sync and hand off active playback between desktop, web, and mobile using the floating green <code>Playing on &lt;device&gt;</code> pill and <strong>Devices</strong> popover with remote controls and a <strong>Play here</strong> button.</li>
   <li><strong>Full-Screen Focus Mode:</strong> Spinning vinyl artwork, album-colored visualizers, synced word-by-word lyrics with distance-based focal blur, animated interlude dots, and <strong>Translate / Romanize</strong> toggles.</li>
   <li><strong>Redesigned Sidebar Lyrics Drawer:</strong> Large bold typography with focal blur, soft vertical fade masks, hidden scrollbar, and compact header icon buttons for Romanization and Translation.</li>
@@ -70,19 +72,30 @@
 </table>
 
 <h2 id="usage--installation">Usage &amp; Installation</h2>
+<p>Download the latest release from the <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">Releases</a> page.</p>
+
+<h3>Linux (x86_64 AppImage)</h3>
 <ol>
-  <li>Download <strong><code>Monochrome-0.2.29-x86_64.AppImage</code></strong> from the <a href="https://github.com/tahzibshikhor/Monochrome-Linux/releases/latest">Releases</a> page.</li>
+  <li>Download <strong><code>Monochrome-0.2.30-x86_64.AppImage</code></strong>.</li>
   <li>Make it executable and launch it:</li>
 </ol>
 <pre><code>chmod +x Monochrome-0.2.30-x86_64.AppImage
-./Monochrome-0.2.29-x86_64.AppImage</code></pre>
+./Monochrome-0.2.30-x86_64.AppImage</code></pre>
 <p>If your Linux distribution does not have FUSE2 installed:</p>
 <pre><code>./Monochrome-0.2.30-x86_64.AppImage --appimage-extract-and-run</code></pre>
+
+<h3>Windows (x64 Portable)</h3>
+<ol>
+  <li>Download <strong><code>Monochrome-0.2.30-Windows-x64.zip</code></strong>.</li>
+  <li>Right-click the ZIP → <strong>Extract All...</strong> (keep all extracted files together in the same folder).</li>
+  <li>Double-click <strong><code>Monochrome.exe</code></strong> to launch (no installer required).</li>
+  <li>If Windows SmartScreen warns (<em>"Windows protected your PC"</em>), click <strong>More info → Run anyway</strong>—the binary is unsigned.</li>
+</ol>
 
 <details>
   <summary><strong>Cross-Device Playback (Connect) Setup</strong></summary>
   <p>
-    Sign in to the same Monochrome account on both your Linux desktop and your mobile/web app.
+    Sign in to the same Monochrome account on both your desktop and your mobile/web app.
     When another device starts playing, a green <code>Playing on &lt;device&gt;</code> pill appears above the player bar.
     Click it (or the <strong>Devices</strong> button in the bottom-right player bar) to control playback remotely or click <strong>Play here</strong> to transfer audio to your desktop.
   </p>
@@ -115,24 +128,18 @@
 <ul>
   <li><strong>Node.js 20+</strong> and <code>npm</code></li>
   <li><strong>Rust toolchain</strong> (<code>cargo</code>) for compiling the native <code>mono_core</code> bridge</li>
-  <li>Linux x86_64 build environment</li>
+  <li>For cross-compiling Windows from Linux: <code>rustup target add x86_64-pc-windows-gnu</code> and <code>mingw-w64</code></li>
 </ul>
 
 <h3>1. Compile the native Rust bridge</h3>
 <p>Inside the upstream <code>mobile-0.2.18</code> source tree, apply <code>rust-bridge/lib.rs</code> and <code>rust-bridge/mono-desktop-bridge.rs</code>, then build:</p>
+<p><strong>Linux:</strong></p>
 <pre><code>cargo build --release --manifest-path core/Cargo.toml --bin mono-desktop-bridge
 mkdir -p /path/to/Monochrome-Linux/desktop/bin
 cp core/target/release/mono-desktop-bridge /path/to/Monochrome-Linux/desktop/bin/mono-desktop-bridge</code></pre>
+<p><strong>Windows (cross-compile from Linux):</strong></p>
+<pre><code>CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix \
+cargo build --release --target x86_64-pc-windows-gnu --manifest-path core/Cargo.toml --bin mono-desktop-bridge
+cp core/target/x86_64-pc-windows-gnu/release/mono-desktop-bridge.exe /path/to/Monochrome-Linux/desktop/bin/mono-desktop-bridge.exe</code></pre>
 
-<h3>2. Build the Electron AppImage</h3>
-<pre><code>cd desktop
-npm install
-npx electron-builder --linux AppImage --publish never</code></pre>
-<p>The compiled <code>.AppImage</code> will be created in <code>desktop/dist/</code>.</p>
-
-<h2 id="credits--disclosure">Credits &amp; AI Assistance Disclosure</h2>
-<ul>
-  <li><strong>Upstream Project:</strong> Built on top of Monochrome's native Rust core (<code>mono_core</code>). Please review upstream licensing terms before redistributing publicly.</li>
-  <li><strong>AI Assistance:</strong> This desktop port was designed, debugged, and packaged with AI assistance (iteratively refining the Electron UI, search networking, next-track preloading, Connect bridge wiring, and build packaging).</li>
-  <li><strong>Disclaimer:</strong> Unofficial project; not affiliated with or endorsed by Monochrome.</li>
-</ul>
+<h3>2. Build the Electron package</h3>
