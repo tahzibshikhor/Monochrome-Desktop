@@ -1,15 +1,16 @@
 {
   "name": "monochrome-desktop",
   "productName": "Monochrome",
-  "version": "0.2.30",
-  "description": "Unofficial Linux & Windows x64 desktop client for Monochrome Music",
+  "version": "0.2.31",
+  "description": "Unofficial Linux, Windows x64, and macOS Apple Silicon desktop client for Monochrome Music",
   "main": "main.js",
   "author": "Monochrome Desktop Port",
   "license": "Apache-2.0",
   "scripts": {
     "start": "electron .",
     "build:appimage": "electron-builder --linux AppImage",
-    "build:win": "electron-builder --win zip --x64"
+    "build:win": "electron-builder --win zip --x64",
+    "build:mac": "electron-builder --mac dmg zip --arm64"
   },
   "dependencies": {},
   "devDependencies": {
@@ -74,6 +75,32 @@
         {
           "from": "bin/mono-desktop-bridge.exe",
           "to": "bin/mono-desktop-bridge.exe"
+        }
+      ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "category": "public.app-category.music",
+      "identity": null,
+      "artifactName": "Monochrome-${version}-macOS-arm64.${ext}",
+      "extraResources": [
+        {
+          "from": "bin/mono-desktop-bridge",
+          "to": "bin/mono-desktop-bridge"
         }
       ]
     }

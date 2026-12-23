@@ -1,13 +1,26 @@
-const { app, BrowserWindow, ipcMain, protocol, net, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  Tray,
+  dialog,
+  nativeImage,
+  protocol,
+  net,
+  shell,
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const { pathToFileURL } = require('url');
-const http = require('http');
-const https = require('https');
 
-// Register custom scheme for local downloaded audio playback
+const APP_VERSION = app.getVersion() || '0.2.31';
+const GITHUB_REPO = 'tahzibshikhor/Monochrome-Desktop';
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'mono-local',
@@ -16,6 +29,7 @@ protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       stream: true,
+      bypassCSP: true,
     },
   },
 ]);
@@ -23,10 +37,21 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null;
 let challengeWindow = null;
 let bridge = null;
-let nextReqId = 1;
+let tray = null;
+let trayAvailable = false;
+let isQuitting = false;
+let closeBehavior = 'ask'; // 'ask' | 'tray' | 'quit'
+let trayTrackState = { title: 'Not Playing', artist: '', playing: false };
+let nextId = 1;
 const pending = new Map();
 let challengeUrl = 'https://monochrome.st/challenge';
 let currentApiRoot = 'https://conductor.monochrome.st';
+
+function getPlatformUA() {
+  if (process.platform === 'win32') return `Monochrome-Desktop/${APP_VERSION} (Windows x86_64)`;
+  if (process.platform === 'darwin') return `Monochrome-Desktop/${APP_VERSION} (macOS arm64)`;
+  return `Monochrome-Desktop/${APP_VERSION} (Linux x86_64)`;
+}
 
 function getBridgePath() {
   const exeName = process.platform === 'win32' ? 'mono-desktop-bridge.exe' : 'mono-desktop-bridge';
@@ -34,6 +59,12 @@ function getBridgePath() {
     return path.join(process.resourcesPath, 'bin', exeName);
   }
   return path.join(__dirname, 'bin', exeName);
+}
+
+function emitRenderer(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('mono:event', payload);
+  }
 }
 
 function startBridge() {
@@ -56,28 +87,26 @@ function startBridge() {
     } catch {
       return;
     }
-    if (msg.event) {
-      if (msg.event === 'challenge' && msg.data && msg.data.state) {
-        handleChallengeState(msg.data.state);
+
+    if (typeof msg.id === 'number' && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(msg.error));
+      } else {
+        resolve(msg.result);
       }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('mono:event', msg);
-      }
-    } else if (msg.id !== undefined) {
-      const entry = pending.get(msg.id);
-      if (entry) {
-        pending.delete(msg.id);
-        if (msg.error) {
-          entry.reject(new Error(msg.error));
-        } else {
-          entry.resolve(msg.result);
-        }
-      }
+      return;
     }
+
+    if (msg.event === 'challenge_state') {
+      handleChallengeState(msg.data?.state || 'idle');
+    }
+    emitRenderer(msg);
   });
 
   bridge.stderr.on('data', (chunk) => {
-    console.error('[mono-core]', chunk.toString());
+    process.stderr.write(`[mono-core] ${chunk}`);
   });
 
   bridge.on('exit', (code) => {
@@ -93,7 +122,7 @@ function callBridge(method, params = {}) {
     if (!bridge || bridge.killed) {
       return reject(new Error('Core bridge is not running'));
     }
-    const id = nextReqId++;
+    const id = nextId++;
     pending.set(id, { resolve, reject });
     const payload = JSON.stringify({ id, method, params }) + '\n';
     bridge.stdin.write(payload, (err) => {
@@ -106,15 +135,13 @@ function callBridge(method, params = {}) {
 }
 
 function handleChallengeState(state) {
-  if (state === 'running' || state === 'interactive') {
+  if (state === 'solving' || state === 'interactive') {
     if (!challengeWindow || challengeWindow.isDestroyed()) {
       challengeWindow = new BrowserWindow({
         width: 460,
-        height: 360,
+        height: 520,
         show: state === 'interactive',
-        parent: mainWindow || undefined,
-        modal: false,
-        title: 'Monochrome Verification',
+        title: 'Monochrome Security Check',
         backgroundColor: '#000000',
         autoHideMenuBar: true,
         webPreferences: {
@@ -140,15 +167,121 @@ function handleChallengeState(state) {
   }
 }
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  const label = trayTrackState.artist
+    ? `${trayTrackState.title} — ${trayTrackState.artist}`
+    : (trayTrackState.title || 'Not Playing');
+  const truncated = label.length > 42 ? label.slice(0, 41) + '…' : label;
+
+  const menu = Menu.buildFromTemplate([
+    { label: truncated, enabled: false },
+    { type: 'separator' },
+    {
+      label: trayTrackState.playing ? 'Pause' : 'Play',
+      click: () => emitRenderer({ event: 'tray_action', data: { action: 'toggle' } }),
+    },
+    {
+      label: 'Previous Track',
+      click: () => emitRenderer({ event: 'tray_action', data: { action: 'prev' } }),
+    },
+    {
+      label: 'Next Track',
+      click: () => emitRenderer({ event: 'tray_action', data: { action: 'next' } }),
+    },
+    { type: 'separator' },
+    (() => {
+      const isVisible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+      return isVisible
+        ? { label: 'Hide Monochrome', click: () => mainWindow.hide() }
+        : { label: 'Show Monochrome', click: () => showMainWindow() };
+    })(),
+    {
+      label: 'Quit',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+  tray.setToolTip(`Monochrome — ${truncated}`);
+}
+
+function setupTray() {
+  try {
+    const iconFile = process.platform === 'win32'
+      ? path.join(__dirname, 'assets', 'icon.ico')
+      : path.join(__dirname, 'assets', 'icon.png');
+    let image = nativeImage.createFromPath(iconFile);
+    if (process.platform === 'darwin' && !image.isEmpty()) {
+      image = image.resize({ width: 18, height: 18 });
+    }
+    tray = new Tray(image);
+    trayAvailable = true;
+    tray.on('click', () => showMainWindow());
+    tray.on('double-click', () => showMainWindow());
+    rebuildTrayMenu();
+  } catch (err) {
+    tray = null;
+    trayAvailable = false;
+    process.stderr.write(`[tray] unavailable: ${err.message}\n`);
+  }
+}
+
+function setupAppMenu() {
+  if (process.platform === 'darwin') {
+    const template = [
+      {
+        label: app.name,
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'undo' },
+          { role: 'redo' },
+          { type: 'separator' },
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' },
+        ],
+      },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
-    minWidth: 940,
-    minHeight: 620,
+    minWidth: 820,
+    minHeight: 580,
     title: 'Monochrome',
     backgroundColor: '#000000',
-    icon: path.join(__dirname, 'assets', 'icon.png'),
+    icon: path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -157,6 +290,10 @@ function createWindow() {
     },
   });
 
+  if (process.platform !== 'darwin') {
+    mainWindow.setMenuBarVisibility(false);
+  }
+
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -164,89 +301,191 @@ function createWindow() {
     return { action: 'deny' };
   });
 
+  mainWindow.on('close', (event) => {
+    if (isQuitting || process.platform === 'darwin') {
+      return;
+    }
+    if (!trayAvailable || closeBehavior === 'quit') {
+      isQuitting = true;
+      return;
+    }
+    if (closeBehavior === 'tray') {
+      event.preventDefault();
+      mainWindow.hide();
+      return;
+    }
+    // Ask every time
+    event.preventDefault();
+    dialog
+      .showMessageBox(mainWindow, {
+        type: 'question',
+        title: 'Monochrome',
+        message: 'Minimize Monochrome to the system tray?',
+        detail: 'Music will keep playing in the background.',
+        buttons: ['Minimize to tray', 'Quit', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+        checkboxLabel: "Don't ask again",
+        checkboxChecked: false,
+        noLink: true,
+      })
+      .then(({ response, checkboxChecked }) => {
+        if (response === 2) return; // Cancel
+        if (checkboxChecked) {
+          const nextMode = response === 0 ? 'tray' : 'quit';
+          closeBehavior = nextMode;
+          emitRenderer({ event: 'close_behavior_changed', data: { mode: nextMode } });
+        }
+        if (response === 0) {
+          mainWindow.hide();
+        } else {
+          isQuitting = true;
+          app.quit();
+        }
+      })
+      .catch(() => {
+        isQuitting = true;
+        app.quit();
+      });
+  });
+
+  mainWindow.on('show', () => rebuildTrayMenu());
+  mainWindow.on('hide', () => rebuildTrayMenu());
+  mainWindow.on('minimize', () => rebuildTrayMenu());
+  mainWindow.on('restore', () => rebuildTrayMenu());
+
   mainWindow.on('closed', () => {
     mainWindow = null;
+    rebuildTrayMenu();
   });
 }
 
-app.whenReady().then(() => {
-  // Handle mono-local://<encoded-path> for offline audio files
-  protocol.handle('mono-local', (request) => {
-    let raw = request.url.replace(/^mono-local:\/\//, '');
-    let filePath = decodeURIComponent(raw);
-    if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(filePath)) {
-      filePath = filePath.slice(1);
-    }
-    return net.fetch(pathToFileURL(filePath).toString());
-  });
+function parseReleaseTag(tag) {
+  return String(tag || '')
+    .trim()
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+}
 
-  startBridge();
-
-
-function parseArtistRefsJs(o) {
-  if (Array.isArray(o.artists) && o.artists.length) {
-    const list = o.artists
-      .map((a) => {
-        const name = a?.displayName || a?.name;
-        if (!name) return null;
-        return { id: String(a.artistId || a.id || ''), name: String(name) };
-      })
-      .filter(Boolean);
-    if (list.length) return list;
+function isNewerVersion(latest, current) {
+  const a = parseReleaseTag(latest);
+  const b = parseReleaseTag(current);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x > y) return true;
+    if (x < y) return false;
   }
-  const ids = Array.isArray(o.artistIds) ? o.artistIds.map(String) : [];
-  const names = Array.isArray(o.artistNames) ? o.artistNames : [];
-  return names
-    .map((n, i) => (n && String(n).trim() ? { id: ids[i] || '', name: String(n) } : null))
-    .filter(Boolean);
+  return false;
 }
 
-function parseTrackJs(o) {
-  if (!o || typeof o !== 'object') return null;
-  const id = o.trackId || o.id;
-  const title = o.title;
-  if (!id || !title) return null;
+function checkForUpdates() {
+  return new Promise((resolve) => {
+    const url = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+    const req = https.get(
+      url,
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': getPlatformUA(),
+          Connection: 'close',
+        },
+        agent: false,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            return resolve({
+              ok: false,
+              currentVersion: APP_VERSION,
+              error: `GitHub returned HTTP ${res.statusCode}`,
+            });
+          }
+          try {
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const latestTag = data.tag_name || '';
+            const latestVersion = latestTag.replace(/^v/i, '');
+            const updateAvailable = isNewerVersion(latestVersion, APP_VERSION);
+            resolve({
+              ok: true,
+              currentVersion: APP_VERSION,
+              latestVersion,
+              latestTag,
+              updateAvailable,
+              url: data.html_url || `https://github.com/${GITHUB_REPO}/releases/latest`,
+              name: data.name || latestTag,
+            });
+          } catch {
+            resolve({ ok: false, currentVersion: APP_VERSION, error: 'Invalid response from GitHub' });
+          }
+        });
+      }
+    );
+    req.setTimeout(8000, () => {
+      req.destroy();
+      resolve({ ok: false, currentVersion: APP_VERSION, error: 'Update check timed out' });
+    });
+    req.on('error', (err) => {
+      resolve({ ok: false, currentVersion: APP_VERSION, error: err.message });
+    });
+  });
+}
+
+function parseArtistJs(raw) {
+  if (!raw || raw.id === undefined || raw.id === null) return null;
+  const img = raw.picture || raw.avatar || raw.image || '';
   return {
-    id: String(id),
-    title: String(title),
-    artists: parseArtistRefsJs(o),
-    albumId: o.releaseId ? String(o.releaseId) : null,
-    albumTitle: o.albumTitle || o.releaseTitle || null,
-    artwork: o.artwork || null,
-    duration: Number(o.duration || 0) / 1000,
-    durationMs: Number(o.duration || 0),
-    explicit: Boolean(o.explicit),
-    trackNumber: o.trackNumber != null ? Number(o.trackNumber) : null,
-    discNumber: o.discNumber != null ? Number(o.discNumber) : null,
-    playable: o.playable !== false,
-    isrc: o.isrc || null,
+    id: String(raw.id),
+    name: String(raw.name || ''),
+    picture: img && !img.startsWith('http') ? '' : String(img || ''),
   };
 }
 
-function parseAlbumJs(o) {
-  if (!o || typeof o !== 'object') return null;
-  const id = o.releaseId || o.id;
-  const title = o.title;
-  if (!id || !title) return null;
+function parseAlbumJs(raw) {
+  if (!raw || raw.id === undefined || raw.id === null) return null;
+  const artists = Array.isArray(raw.artists)
+    ? raw.artists.map(parseArtistJs).filter(Boolean)
+    : raw.artist
+      ? [parseArtistJs(raw.artist)].filter(Boolean)
+      : [];
+  const cov = raw.cover || raw.artwork || raw.image || '';
   return {
-    id: String(id),
-    title: String(title),
-    artists: parseArtistRefsJs(o),
-    artwork: o.artwork || null,
-    releaseDate: o.releaseDate || null,
-    releaseType: o.releaseType || null,
-    explicit: Boolean(o.explicit),
-    label: o.label || null,
-    trackCount: o.trackCount != null ? Number(o.trackCount) : null,
+    id: String(raw.id),
+    title: String(raw.title || raw.name || ''),
+    cover: String(cov || ''),
+    releaseDate: String(raw.releaseDate || raw.year || ''),
+    numberOfTracks: Number(raw.numberOfTracks || raw.trackCount || 0) || 0,
+    artist: artists[0]?.name || '',
+    artists,
+    explicit: Boolean(raw.explicit),
   };
 }
 
-function parseArtistJs(o) {
-  if (!o || typeof o !== 'object') return null;
-  const id = o.artistId || o.id;
-  const name = o.displayName || o.name;
-  if (!id || !name) return null;
-  return { id: String(id), name: String(name), avatar: o.avatar || null };
+function parseTrackJs(raw) {
+  if (!raw || raw.id === undefined || raw.id === null) return null;
+  const artists = Array.isArray(raw.artists)
+    ? raw.artists.map(parseArtistJs).filter(Boolean)
+    : raw.artist
+      ? [parseArtistJs(raw.artist)].filter(Boolean)
+      : [];
+  const albumObj = raw.album || raw.release || null;
+  const cov = raw.cover || albumObj?.cover || raw.artwork || '';
+  return {
+    id: String(raw.id),
+    title: String(raw.title || ''),
+    duration: Number(raw.duration || 0) || 0,
+    album: String(albumObj?.title || raw.albumTitle || ''),
+    albumId: albumObj?.id !== undefined && albumObj?.id !== null ? String(albumObj.id) : '',
+    cover: String(cov || ''),
+    artist: artists.map((a) => a.name).join(', '),
+    artists,
+    explicit: Boolean(raw.explicit),
+    audioQuality: String(raw.audioQuality || 'LOSSLESS'),
+  };
 }
 
 function httpGetJsonOnce(urlStr, timeoutMs = 8000, redirectsLeft = 3) {
@@ -273,9 +512,9 @@ function httpGetJsonOnce(urlStr, timeoutMs = 8000, redirectsLeft = 3) {
         path: parsed.pathname + parsed.search,
         agent: false,
         headers: {
-          'Accept': 'application/json',
-          'Connection': 'close',
-          'User-Agent': process.platform === 'win32' ? 'Monochrome-Desktop/0.2.30 (Windows x86_64)' : 'Monochrome-Desktop/0.2.30 (Linux x86_64)',
+          Accept: 'application/json',
+          Connection: 'close',
+          'User-Agent': getPlatformUA(),
         },
       },
       (res) => {
@@ -300,7 +539,7 @@ function httpGetJsonOnce(urlStr, timeoutMs = 8000, redirectsLeft = 3) {
           }
           try {
             finish(null, JSON.parse(body));
-          } catch (e) {
+          } catch {
             finish(new Error('Invalid search response'));
           }
         });
@@ -351,6 +590,88 @@ async function directCatalogSearch(query) {
   throw lastErr || new Error('Search failed');
 }
 
+app.whenReady().then(() => {
+  setupAppMenu();
+
+  protocol.handle('mono-local', (request) => {
+    try {
+      const parsed = new URL(request.url);
+      let filePath = parsed.searchParams.get('path') || '';
+      if (!filePath) {
+        let raw = request.url.replace(/^mono-local:\/\//, '').replace(/\/$/, '');
+        filePath = decodeURIComponent(raw);
+      }
+      if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(filePath)) {
+        filePath = filePath.slice(1);
+      }
+      if (!filePath || !fs.existsSync(filePath)) {
+        process.stderr.write(`[mono-local] file not found: ${filePath}\n`);
+        return new Response('File not found', { status: 404 });
+      }
+      const stat = fs.statSync(filePath);
+      const total = stat.size;
+      const ext = path.extname(filePath).toLowerCase();
+      const mimeMap = {
+        '.flac': 'audio/flac',
+        '.m4a': 'audio/mp4',
+        '.mp4': 'audio/mp4',
+        '.aac': 'audio/aac',
+        '.mp3': 'audio/mpeg',
+        '.ogg': 'audio/ogg',
+        '.opus': 'audio/ogg',
+        '.wav': 'audio/wav',
+        '.webm': 'audio/webm',
+      };
+      const contentType = mimeMap[ext] || 'audio/flac';
+      const rangeHeader = request.headers.get('range');
+      if (rangeHeader) {
+        const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        let start = m && m[1] ? parseInt(m[1], 10) : 0;
+        let end = m && m[2] ? parseInt(m[2], 10) : total - 1;
+        if (Number.isNaN(start) || start < 0) start = 0;
+        if (Number.isNaN(end) || end >= total) end = total - 1;
+        if (start > end) {
+          return new Response(null, {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${total}` },
+          });
+        }
+        const chunkSize = end - start + 1;
+        const buf = Buffer.alloc(chunkSize);
+        const fd = fs.openSync(filePath, 'r');
+        try {
+          fs.readSync(fd, buf, 0, chunkSize, start);
+        } finally {
+          fs.closeSync(fd);
+        }
+        return new Response(buf, {
+          status: 206,
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': String(chunkSize),
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Accept-Ranges': 'bytes',
+          },
+        });
+      }
+      const data = fs.readFileSync(filePath);
+      return new Response(data, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Content-Length': String(total),
+          'Accept-Ranges': 'bytes',
+        },
+      });
+    } catch (err) {
+      process.stderr.write(`[mono-local] error: ${err.message}\n`);
+      return new Response('Local playback error', { status: 500 });
+    }
+  });
+
+  startBridge();
+  setupTray();
+
   ipcMain.handle('mono:call', async (_evt, method, params) => {
     if (method === 'catalog.search') {
       return await directCatalogSearch(params?.query || '');
@@ -363,6 +684,31 @@ async function directCatalogSearch(query) {
       currentApiRoot = res.apiRoot;
     }
     return res;
+  });
+
+  ipcMain.handle('mono:get-version', () => APP_VERSION);
+  ipcMain.handle('mono:open-external', (_evt, url) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      return shell.openExternal(url);
+    }
+  });
+  ipcMain.handle('mono:check-updates', () => checkForUpdates());
+
+  ipcMain.on('mono:set-close-behavior', (_evt, mode) => {
+    if (['ask', 'tray', 'quit'].includes(mode)) {
+      closeBehavior = mode;
+    }
+  });
+
+  ipcMain.on('mono:update-tray-state', (_evt, next) => {
+    if (next && typeof next === 'object') {
+      trayTrackState = {
+        title: String(next.title || 'Not Playing'),
+        artist: String(next.artist || ''),
+        playing: Boolean(next.playing),
+      };
+      rebuildTrayMenu();
+    }
   });
 
   ipcMain.on('mono:challenge-msg', (_evt, raw) => {
@@ -383,14 +729,26 @@ async function directCatalogSearch(query) {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else showMainWindow();
   });
 });
 
-app.on('window-all-closed', () => {
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
   if (bridge && !bridge.killed) {
     bridge.kill();
   }
+});
+
+app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
+    if (bridge && !bridge.killed) {
+      bridge.kill();
+    }
     app.quit();
   }
 });
