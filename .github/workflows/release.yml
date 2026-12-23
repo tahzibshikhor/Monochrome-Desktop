@@ -1,0 +1,99 @@
+name: Build Monochrome Desktop (All Platforms)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust bridge (Linux)
+        run: |
+          mkdir -p .build-src desktop/bin
+          curl -fsSL "https://github.com/monochrome-music/mobile/archive/refs/tags/v0.2.18.tar.gz" | tar -xz -C .build-src
+          CORE_DIR="$(find .build-src -maxdepth 2 -type d -name core | head -n 1)"
+          cp rust-bridge/lib.rs "$CORE_DIR/src/lib.rs"
+          mkdir -p "$CORE_DIR/src/bin"
+          cp rust-bridge/mono-desktop-bridge.rs "$CORE_DIR/src/bin/mono-desktop-bridge.rs"
+          (cd "$CORE_DIR" && cargo build --release --bin mono-desktop-bridge)
+          cp "$CORE_DIR/target/release/mono-desktop-bridge" desktop/bin/mono-desktop-bridge
+          chmod +x desktop/bin/mono-desktop-bridge
+      - name: Build Linux AppImage
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Monochrome-Linux-x86_64
+          path: desktop/dist/*.AppImage
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust bridge (Windows)
+        shell: bash
+        run: |
+          mkdir -p .build-src desktop/bin
+          curl -fsSL "https://github.com/monochrome-music/mobile/archive/refs/tags/v0.2.18.tar.gz" | tar -xz -C .build-src
+          CORE_DIR="$(find .build-src -maxdepth 2 -type d -name core | head -n 1)"
+          cp rust-bridge/lib.rs "$CORE_DIR/src/lib.rs"
+          mkdir -p "$CORE_DIR/src/bin"
+          cp rust-bridge/mono-desktop-bridge.rs "$CORE_DIR/src/bin/mono-desktop-bridge.rs"
+          (cd "$CORE_DIR" && cargo build --release --bin mono-desktop-bridge)
+          cp "$CORE_DIR/target/release/mono-desktop-bridge.exe" desktop/bin/mono-desktop-bridge.exe
+      - name: Build Windows x64 ZIP
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Monochrome-Windows-x64
+          path: desktop/dist/*.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build Rust bridge (macOS Apple Silicon)
+        run: |
+          mkdir -p .build-src desktop/bin
+          curl -fsSL "https://github.com/monochrome-music/mobile/archive/refs/tags/v0.2.18.tar.gz" | tar -xz -C .build-src
+          CORE_DIR="$(find .build-src -maxdepth 2 -type d -name core | head -n 1)"
+          cp rust-bridge/lib.rs "$CORE_DIR/src/lib.rs"
+          mkdir -p "$CORE_DIR/src/bin"
+          cp rust-bridge/mono-desktop-bridge.rs "$CORE_DIR/src/bin/mono-desktop-bridge.rs"
+          (cd "$CORE_DIR" && cargo build --release --bin mono-desktop-bridge --target aarch64-apple-darwin)
+          cp "$CORE_DIR/target/aarch64-apple-darwin/release/mono-desktop-bridge" desktop/bin/mono-desktop-bridge
+          chmod +x desktop/bin/mono-desktop-bridge
+      - name: Build macOS Apple Silicon DMG & ZIP
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Monochrome-macOS-arm64
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
