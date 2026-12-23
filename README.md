@@ -2,7 +2,8 @@
   <img src="desktop/assets/icon.png" alt="Monochrome Desktop Logo" width="88" height="88" />
   <h1>Monochrome Desktop</h1>
   <p>
-    <strong>Unofficial Linux &amp; Windows x64 desktop client for Monochrome Music</strong><br />
+    <strong>Unofficial Linux, Windows x64 & macOS Apple Silicon desktop client for Monochrome Music
+</strong><br />
     Powered by <strong>Electron 33</strong> and the native Rust <strong><code>mono_core</code></strong> bridge · Built with AI assistance
   </p>
   <p>
