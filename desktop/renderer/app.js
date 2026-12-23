@@ -347,7 +347,7 @@ async function preloadNextTrack(nextTrack) {
     if (preloadInFlight !== nextTrack.id) return;
     let srcUrl = stream.url;
     if (stream.localPath) {
-      srcUrl = 'mono-local://' + encodeURIComponent(stream.localPath);
+      srcUrl = 'mono-local://file/?path=' + encodeURIComponent(stream.localPath);
     }
     preloaded = { trackId: nextTrack.id, quality, stream, srcUrl, lyrics: null };
     if (preloadAudio) {
@@ -455,7 +455,7 @@ async function loadCurrentTrack(autoplay = true, startAtSec = 0) {
 
     let srcUrl = hit ? hit.srcUrl : stream.url;
     if (!hit && stream.localPath) {
-      srcUrl = 'mono-local://' + encodeURIComponent(stream.localPath);
+      srcUrl = 'mono-local://file/?path=' + encodeURIComponent(stream.localPath);
     }
 
     ensureAudioGraph();
@@ -584,6 +584,35 @@ function updatePlayStateIcons(isPlaying) {
   $('#focus-vinyl').classList.toggle('spinning', isPlaying);
 }
 
+
+function isTrackDownloaded(trackId) {
+  if (!trackId) return false;
+  return (state.downloads.items || []).some((it) => it.track?.id === trackId && it.state === 'done');
+}
+
+function updateCurrentDownloadButtons() {
+  const t = currentTrack();
+  const done = t ? isTrackDownloaded(t.id) : false;
+  ['#btn-player-dl', '#btn-focus-dl'].forEach((sel) => {
+    const btn = $(sel);
+    if (!btn) return;
+    btn.disabled = !t;
+    btn.classList.toggle('active', done);
+    btn.title = !t ? 'Download track' : done ? 'Downloaded' : `Download "${t.title}"`;
+  });
+}
+
+function triggerCurrentTrackDownload() {
+  const t = currentTrack();
+  if (!t) return;
+  if (isTrackDownloaded(t.id)) {
+    toast(`"${t.title}" is already downloaded`);
+    return;
+  }
+  window.mono.call('downloads.download', { tracks: [t] });
+  toast(`Downloading "${t.title}"`);
+}
+
 function updatePlayerUI() {
   const t = currentTrack();
   const art = $('#player-art');
@@ -596,6 +625,9 @@ function updatePlayerUI() {
     art.classList.add('hidden');
     ph.classList.remove('hidden');
     likeBtn.disabled = true;
+    extractDynamicPalette('');
+    window.mono.updateTrayState?.({ title: 'Not Playing', artist: '', playing: false });
+    updateCurrentDownloadButtons();
     return;
   }
 
@@ -610,14 +642,22 @@ function updatePlayerUI() {
     art.src = t.artwork;
     art.classList.remove('hidden');
     ph.classList.add('hidden');
+    extractDynamicPalette(t.artwork);
   } else {
     art.classList.add('hidden');
     ph.classList.remove('hidden');
+    extractDynamicPalette('');
   }
+  window.mono.updateTrayState?.({
+    title: t.title || 'Not Playing',
+    artist: (t.artists || []).map((a) => a.name).join(', '),
+    playing: Boolean(state.playing),
+  });
 
   likeBtn.disabled = false;
   const liked = isTrackLiked(t.id);
   likeBtn.classList.toggle('active', liked);
+  updateCurrentDownloadButtons();
   likeBtn.querySelector('svg').setAttribute('fill', liked ? 'currentColor' : 'none');
 
   $$('.track-row').forEach((row) => {
@@ -1602,7 +1642,7 @@ function renderHome(root) {
       jumpBackParts.push(`
         <div class="section">
           <div class="section-header">
-            <h3 class="section-title" style="font-size:17px;">Recent songs</h3>
+            <button type="button" class="section-title-link" data-jump-recent="songs"><span>Recent songs</span><span class="title-chevron"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span></button>
           </div>
           <div id="home-recent-tracks">${renderTrackRows(recentSongs)}</div>
         </div>`);
@@ -1611,7 +1651,7 @@ function renderHome(root) {
       jumpBackParts.push(`
         <div class="section">
           <div class="section-header">
-            <h3 class="section-title" style="font-size:17px;">Recent albums</h3>
+            <button type="button" class="section-title-link" data-jump-recent="albums"><span>Recent albums</span><span class="title-chevron"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span></button>
           </div>
           ${renderAlbumCards(recentAlbums)}
         </div>`);
@@ -1620,7 +1660,7 @@ function renderHome(root) {
       jumpBackParts.push(`
         <div class="section">
           <div class="section-header">
-            <h3 class="section-title" style="font-size:17px;">Recent artists</h3>
+            <button type="button" class="section-title-link" data-jump-recent="artists"><span>Recent artists</span><span class="title-chevron"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span></button>
           </div>
           ${renderArtistCards(recentArtists)}
         </div>`);
@@ -1727,6 +1767,12 @@ function renderHome(root) {
   });
 
   if (state.homeTab === 'home') {
+    $$('[data-jump-recent]', root).forEach((btn) => {
+      btn.onclick = () => {
+        currentRecentTab = btn.dataset.jumpRecent || 'songs';
+        navigate({ name: 'recent' });
+      };
+    });
     if (root._homeRecentSongs?.length && $('#home-recent-tracks', root)) {
       bindTrackListEvents($('#home-recent-tracks', root), root._homeRecentSongs);
     }
@@ -1937,7 +1983,9 @@ function renderRecent(root) {
     .filter((x) => x && x.track)
     .sort((a, b) => (b.at || 0) - (a.at || 0));
   const tracks = entries.map((x) => x.track);
+  const { recentAlbums, recentArtists } = getRecentPreviews(1, 100, 100);
   const curId = currentTrack()?.id;
+  const tab = currentRecentTab || 'songs';
 
   const listHtml = entries.length
     ? `<div id="recent-tracks" class="track-list">
@@ -1974,30 +2022,54 @@ function renderRecent(root) {
       </div>`
     : '<div class="empty-state"><h3>No recently played songs</h3><p>Songs you play will appear here, sorted by most recent.</p></div>';
 
+  const subtitleCount = tab === 'albums'
+    ? `${recentAlbums.length} ${recentAlbums.length === 1 ? 'album' : 'albums'}`
+    : tab === 'artists'
+      ? `${recentArtists.length} ${recentArtists.length === 1 ? 'artist' : 'artists'}`
+      : `${entries.length} ${entries.length === 1 ? 'song' : 'songs'}`;
+
+  const bodyHtml = tab === 'albums'
+    ? (recentAlbums.length ? renderAlbumCards(recentAlbums) : '<div class="empty-state"><h3>No recent albums</h3><p>Albums from tracks you play will appear here.</p></div>')
+    : tab === 'artists'
+      ? (recentArtists.length ? renderArtistCards(recentArtists) : '<div class="empty-state"><h3>No recent artists</h3><p>Artists from tracks you play will appear here.</p></div>')
+      : listHtml;
+
   root.innerHTML = `
-    <div class="section-header" style="margin-bottom:18px;">
+    <div class="section-header" style="margin-bottom:14px;">
       <div>
         <h1 class="page-title" style="margin-bottom:4px;">Recent</h1>
-        <div style="font-size:13px;color:#9a9a9a;">${entries.length} ${entries.length === 1 ? 'song' : 'songs'} · Sorted by most recent</div>
+        <div style="font-size:13px;color:var(--text-muted);">${subtitleCount} · Sorted by most recent</div>
       </div>
       ${
         entries.length
           ? `<div style="display:flex;gap:8px;">
-               <button id="btn-recent-play-all" class="btn btn-primary">Play All</button>
+               ${tab === 'songs' ? '<button id="btn-recent-play-all" class="btn btn-primary">Play All</button>' : ''}
                <button id="btn-recent-clear" class="btn">Clear History</button>
              </div>`
           : ''
       }
     </div>
-    ${listHtml}`;
+    <div class="recent-tabs">
+      <button type="button" class="recent-tab-btn ${tab === 'songs' ? 'active' : ''}" data-recent-tab="songs">Recent songs</button>
+      <button type="button" class="recent-tab-btn ${tab === 'albums' ? 'active' : ''}" data-recent-tab="albums">Recent albums</button>
+      <button type="button" class="recent-tab-btn ${tab === 'artists' ? 'active' : ''}" data-recent-tab="artists">Recent artists</button>
+    </div>
+    ${bodyHtml}`;
 
-  if (tracks.length) {
+  $$('[data-recent-tab]', root).forEach((btn) => {
+    btn.onclick = () => {
+      currentRecentTab = btn.dataset.recentTab;
+      renderRecent(root);
+    };
+  });
+
+  if (tab === 'songs' && tracks.length) {
     bindTrackListEvents($('#recent-tracks', root), tracks);
     const playAll = $('#btn-recent-play-all', root);
     if (playAll) playAll.onclick = () => playTrackList(tracks, 0);
-    const clrBtn = $('#btn-recent-clear', root);
-    if (clrBtn) clrBtn.onclick = () => window.mono.call('library.clear_history', {});
   }
+  const clrBtn = $('#btn-recent-clear', root);
+  if (clrBtn) clrBtn.onclick = () => window.mono.call('library.clear_history', {});
 }
 
 async function renderAlbum(root, id) {
@@ -2204,6 +2276,611 @@ function renderDownloads(root) {
   });
 }
 
+/* ==================== v0.2.31 Theme / Tray / Updates ==================== */
+
+const BUILTIN_THEMES = [
+  { id: 'monochrome', name: 'Black', light: false, bg: '#000000', surface: '#0c0c0c', surface2: '#151515', surface3: '#202020', border: '#222222', text: '#f5f5f5', muted: '#9a9a9a', dim: '#666666', accent: '#ffffff', onAccent: '#000000', danger: '#ff4d4d' },
+  { id: 'dark', name: 'Dark', light: false, bg: '#0a0a0a', surface: '#141414', surface2: '#1f1f1f', surface3: '#2a2a2a', border: '#2a2a2a', text: '#ededed', muted: '#a0a0a0', dim: '#6e6e6e', accent: '#3b82f6', onAccent: '#ffffff', danger: '#ff6b6b' },
+  { id: 'white', name: 'White', light: true, bg: '#f5f5f5', surface: '#ebebeb', surface2: '#e2e2e2', surface3: '#d6d6d6', border: '#cccccc', text: '#1a1a1a', muted: '#555555', dim: '#777777', accent: '#1a1a1a', onAccent: '#ffffff', danger: '#dc2626' },
+  { id: 'ocean', name: 'Ocean', light: false, bg: '#0c1821', surface: '#132230', surface2: '#1b2838', surface3: '#1e3a52', border: '#1e3a52', text: '#e0f4ff', muted: '#94c5e0', dim: '#5e8aa8', accent: '#06b6d4', onAccent: '#042029', danger: '#fb7185' },
+  { id: 'purple', name: 'Purple', light: false, bg: '#0f0514', surface: '#180923', surface2: '#1e0a2e', surface3: '#2d1545', border: '#2d1545', text: '#f3e8ff', muted: '#c4b5fd', dim: '#8b72b5', accent: '#a855f7', onAccent: '#13041d', danger: '#fb7185' },
+  { id: 'forest', name: 'Forest', light: false, bg: '#0a1409', surface: '#122012', surface2: '#1a2e1a', surface3: '#2d4a2d', border: '#2d4a2d', text: '#e8f5e9', muted: '#86efac', dim: '#579c6c', accent: '#22c55e', onAccent: '#05200e', danger: '#f87171' },
+  { id: 'mocha', name: 'Mocha', light: false, bg: '#1e1e2e', surface: '#242536', surface2: '#313244', surface3: '#45475a', border: '#313244', text: '#cdd6f4', muted: '#a6adc8', dim: '#7f849c', accent: '#89b4fa', onAccent: '#11111b', danger: '#f38ba8' },
+  { id: 'machiatto', name: 'Macchiato', light: false, bg: '#24273a', surface: '#2b2f44', surface2: '#363a4f', surface3: '#494d64', border: '#363a4f', text: '#cad3f5', muted: '#a5adcb', dim: '#8087a2', accent: '#8aadf4', onAccent: '#181926', danger: '#ed8796' },
+  { id: 'frappe', name: 'Frappé', light: false, bg: '#303446', surface: '#373b50', surface2: '#414559', surface3: '#51576d', border: '#414559', text: '#c6d0f5', muted: '#a5adce', dim: '#838ba7', accent: '#8caaee', onAccent: '#232634', danger: '#e78284' },
+  { id: 'latte', name: 'Latte', light: true, bg: '#eff1f5', surface: '#e6e9ef', surface2: '#ccd0da', surface3: '#bcc0cc', border: '#ccd0da', text: '#4c4f69', muted: '#6c6f85', dim: '#8c8fa1', accent: '#1e66f5', onAccent: '#ffffff', danger: '#d20f39' },
+];
+
+const ACCENT_PRESETS = [
+  { id: 'red', name: 'Red', hex: '#ef4444' },
+  { id: 'orange', name: 'Orange', hex: '#f97316' },
+  { id: 'amber', name: 'Amber', hex: '#f5b70b' },
+  { id: 'lime', name: 'Lime', hex: '#84cc16' },
+  { id: 'green', name: 'Green', hex: '#22c55e' },
+  { id: 'teal', name: 'Teal', hex: '#14b8a6' },
+  { id: 'sky', name: 'Sky', hex: '#38bdf8' },
+  { id: 'blue', name: 'Blue', hex: '#3b82f6' },
+  { id: 'violet', name: 'Violet', hex: '#8b5cf6' },
+  { id: 'pink', name: 'Pink', hex: '#ec4899' },
+];
+
+function defaultCustomTheme() {
+  return {
+    bg: '#0b0c10',
+    surface: '#12141b',
+    surface2: '#1b1e28',
+    border: '#262a36',
+    text: '#f5f6f8',
+    muted: '#9ca3af',
+    accent: '#22c55e',
+    danger: '#ef4444',
+  };
+}
+
+function loadAppearanceState() {
+  const fallback = {
+    mode: 'dynamic', // 'dynamic' | 'builtin' | 'custom'
+    presetId: 'monochrome',
+    accentHex: '',
+    custom: defaultCustomTheme(),
+    customCss: '',
+    customCssEnabled: false,
+  };
+  try {
+    const raw = localStorage.getItem('mono.appearance');
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return {
+      ...fallback,
+      ...parsed,
+      custom: { ...defaultCustomTheme(), ...(parsed.custom || {}) },
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+const appearanceState = loadAppearanceState();
+let lastDynamicCoverUrl = '';
+let lastDynamicPalette = null;
+
+function saveAppearanceState() {
+  try { localStorage.setItem('mono.appearance', JSON.stringify(appearanceState)); } catch {}
+}
+
+function isValidHex(h) {
+  return typeof h === 'string' && /^#[0-9a-fA-F]{6}$/.test(h.trim());
+}
+
+function hexToRgb(h) {
+  const c = (h || '#000000').replace('#', '');
+  const n = parseInt(c.length === 3 ? c.split('').map((x) => x + x).join('') : c, 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function rgbToHex(r, g, b) {
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return '#' + [clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+function mixHex(a, b, t) {
+  const x = hexToRgb(a);
+  const y = hexToRgb(b);
+  return rgbToHex(x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t);
+}
+
+function contrastTextFor(hex) {
+  const { r, g, b } = hexToRgb(hex);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.58 ? '#000000' : '#ffffff';
+}
+
+function setThemeVars(vars) {
+  const root = document.documentElement;
+  root.style.setProperty('--bg', vars.bg);
+  root.style.setProperty('--surface-1', vars.surface);
+  root.style.setProperty('--surface-2', vars.surface2);
+  root.style.setProperty('--surface-3', vars.surface3 || mixHex(vars.surface2, vars.text, 0.08));
+  root.style.setProperty('--border', vars.border);
+  root.style.setProperty('--text', vars.text);
+  root.style.setProperty('--text-muted', vars.muted);
+  root.style.setProperty('--text-dim', vars.dim || mixHex(vars.muted, vars.bg, 0.4));
+  root.style.setProperty('--accent', vars.accent);
+  root.style.setProperty('--accent-text', vars.onAccent || contrastTextFor(vars.accent));
+  root.style.setProperty('--danger', vars.danger || '#ff4d4d');
+}
+
+function applyCustomCss() {
+  const el = document.getElementById('user-custom-css');
+  if (!el) return;
+  el.textContent = appearanceState.customCssEnabled ? (appearanceState.customCss || '') : '';
+}
+
+function applyAppearance() {
+  if (appearanceState.mode === 'dynamic') {
+    const base = BUILTIN_THEMES[0];
+    setThemeVars(lastDynamicPalette || base);
+  } else if (appearanceState.mode === 'builtin') {
+    const preset = BUILTIN_THEMES.find((t) => t.id === appearanceState.presetId) || BUILTIN_THEMES[0];
+    const accent = isValidHex(appearanceState.accentHex) ? appearanceState.accentHex : preset.accent;
+    setThemeVars({ ...preset, accent, onAccent: contrastTextFor(accent) });
+  } else {
+    const c = appearanceState.custom;
+    setThemeVars({
+      ...c,
+      surface3: mixHex(c.surface2, c.text, 0.08),
+      dim: mixHex(c.muted, c.bg, 0.42),
+      onAccent: contrastTextFor(c.accent),
+    });
+  }
+  applyCustomCss();
+}
+
+function extractDynamicPalette(coverUrl) {
+  if (!coverUrl) {
+    lastDynamicCoverUrl = '';
+    lastDynamicPalette = null;
+    if (appearanceState.mode === 'dynamic') applyAppearance();
+    return;
+  }
+  if (coverUrl === lastDynamicCoverUrl) return;
+  lastDynamicCoverUrl = coverUrl;
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const canvas = document.createElement('canvas');
+      const size = 24;
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, size, size);
+      const data = ctx.getImageData(0, 0, size, size).data;
+
+      let bestR = 255, bestG = 255, bestB = 255, bestScore = -1;
+      let sumR = 0, sumG = 0, sumB = 0, count = 0;
+
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+        if (a < 180) continue;
+        sumR += r; sumG += g; sumB += b; count++;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const sat = max === 0 ? 0 : (max - min) / max;
+        const val = max / 255;
+        const score = sat * 2.2 + (val > 0.25 && val < 0.92 ? 0.8 : 0.1);
+        if (score > bestScore) {
+          bestScore = score;
+          bestR = r; bestG = g; bestB = b;
+        }
+      }
+      if (count === 0) return;
+      const avgHex = rgbToHex(sumR / count, sumG / count, sumB / count);
+      let accent = rgbToHex(bestR, bestG, bestB);
+      // Boost overly dark accent so buttons/text stay readable on dark base
+      const accRgb = hexToRgb(accent);
+      const accLum = (0.299 * accRgb.r + 0.587 * accRgb.g + 0.114 * accRgb.b) / 255;
+      if (accLum < 0.35) accent = mixHex(accent, '#ffffff', 0.45);
+      if (bestScore < 0.45) accent = '#ffffff';
+
+      lastDynamicPalette = {
+        bg: mixHex('#050507', avgHex, 0.08),
+        surface: mixHex('#0d0d10', avgHex, 0.11),
+        surface2: mixHex('#17171c', avgHex, 0.14),
+        surface3: mixHex('#23232a', avgHex, 0.16),
+        border: mixHex('#25252d', avgHex, 0.18),
+        text: '#f5f5f7',
+        muted: mixHex('#a3a3ad', avgHex, 0.12),
+        dim: '#6c6c78',
+        accent,
+        onAccent: contrastTextFor(accent),
+        danger: '#ff5c5c',
+      };
+      if (appearanceState.mode === 'dynamic' && lastDynamicCoverUrl === coverUrl) {
+        applyAppearance();
+      }
+    } catch {
+      lastDynamicPalette = null;
+      if (appearanceState.mode === 'dynamic') applyAppearance();
+    }
+  };
+  img.onerror = () => {
+    lastDynamicPalette = null;
+    if (appearanceState.mode === 'dynamic') applyAppearance();
+  };
+  img.src = coverUrl;
+}
+
+function encodeMT1(custom) {
+  const spec = {
+    v: 1,
+    name: 'Desktop Custom',
+    author: 'Monochrome Desktop',
+    scheme: contrastTextFor(custom.bg) === '#000000' ? 'light' : 'dark',
+    colors: {
+      background: custom.bg,
+      surface: custom.surface,
+      surface2: custom.surface2,
+      surface3: mixHex(custom.surface2, custom.text, 0.08),
+      border: custom.border,
+      text: custom.text,
+      muted: custom.muted,
+      accent: custom.accent,
+      onAccent: contrastTextFor(custom.accent),
+      danger: custom.danger,
+    },
+  };
+  const json = JSON.stringify(spec);
+  const b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `MT1.${b64}`;
+}
+
+function decodeMT1(raw) {
+  const cleaned = String(raw || '').trim();
+  const match = cleaned.match(/MT1\.[A-Za-z0-9_-]+/);
+  if (!match) throw new Error('Invalid code (must start with MT1.)');
+  let b64 = match[0].slice(4).replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const spec = JSON.parse(decodeURIComponent(escape(atob(b64))));
+  const c = spec?.colors || {};
+  const d = defaultCustomTheme();
+  return {
+    bg: isValidHex(c.background) ? c.background : d.bg,
+    surface: isValidHex(c.surface) ? c.surface : d.surface,
+    surface2: isValidHex(c.surface2) ? c.surface2 : d.surface2,
+    border: isValidHex(c.border) ? c.border : d.border,
+    text: isValidHex(c.text) ? c.text : d.text,
+    muted: isValidHex(c.muted) ? c.muted : d.muted,
+    accent: isValidHex(c.accent) ? c.accent : d.accent,
+    danger: isValidHex(c.danger) ? c.danger : d.danger,
+  };
+}
+
+function loadCloseBehavior() {
+  try {
+    const v = localStorage.getItem('mono.closeBehavior');
+    if (v === 'ask' || v === 'tray' || v === 'quit') return v;
+  } catch {}
+  return 'ask';
+}
+
+let closeBehaviorMode = loadCloseBehavior();
+
+function loadAutoCheckUpdates() {
+  try { return localStorage.getItem('mono.autoCheckUpdates') !== '0'; } catch { return true; }
+}
+
+let autoCheckUpdates = loadAutoCheckUpdates();
+let lastUpdateInfo = null;
+
+function showUpdateBanner(info) {
+  const banner = $('#update-banner');
+  const txt = $('#update-banner-text');
+  const dl = $('#update-banner-download');
+  const skip = $('#update-banner-skip');
+  const later = $('#update-banner-later');
+  if (!banner || !txt || !info?.updateAvailable) return;
+  txt.textContent = `Monochrome v${info.latestVersion} is available (you have v${info.currentVersion}).`;
+  banner.classList.remove('hidden');
+  dl.onclick = () => {
+    window.mono.openExternal?.(info.url);
+    banner.classList.add('hidden');
+  };
+  skip.onclick = () => {
+    try { localStorage.setItem('mono.skippedVersion', info.latestVersion); } catch {}
+    banner.classList.add('hidden');
+    toast(`Skipped v${info.latestVersion}`);
+  };
+  later.onclick = () => banner.classList.add('hidden');
+}
+
+async function runUpdateCheck(manual = false, statusEl = null) {
+  if (!window.mono.checkForUpdates) return;
+  if (statusEl) statusEl.textContent = 'Checking for updates…';
+  const info = await window.mono.checkForUpdates();
+  lastUpdateInfo = info;
+  if (!info?.ok) {
+    if (statusEl) statusEl.textContent = `Could not check (${info?.error || 'offline'}).`;
+    if (manual) toast('Could not reach GitHub Releases');
+    return;
+  }
+  if (info.updateAvailable) {
+    if (statusEl) statusEl.textContent = `Update available: v${info.latestVersion}`;
+    let skipped = '';
+    try { skipped = localStorage.getItem('mono.skippedVersion') || ''; } catch {}
+    if (manual || skipped !== info.latestVersion) {
+      showUpdateBanner(info);
+    }
+  } else {
+    if (statusEl) statusEl.textContent = `Up to date (v${info.currentVersion})`;
+    if (manual) toast(`You're on the latest version (v${info.currentVersion})`);
+  }
+}
+
+function renderAppearanceCardHtml() {
+  const m = appearanceState.mode;
+  const presetsHtml = BUILTIN_THEMES.map((t) => `
+    <button type="button" class="theme-preset-card ${appearanceState.presetId === t.id ? 'active' : ''}" data-preset-id="${t.id}">
+      <div class="theme-swatch-row">
+        <span class="theme-swatch-dot" style="background:${t.bg}"></span>
+        <span class="theme-swatch-dot" style="background:${t.surface2}"></span>
+        <span class="theme-swatch-dot" style="background:${t.accent}"></span>
+      </div>
+      <div class="theme-preset-name">${esc(t.name)}</div>
+    </button>
+  `).join('');
+
+  const accentsHtml = ACCENT_PRESETS.map((a) => `
+    <button type="button" class="accent-dot ${appearanceState.accentHex === a.hex ? 'active' : ''}" data-accent-hex="${a.hex}" title="${a.name}" style="background:${a.hex}"></button>
+  `).join('');
+
+  const c = appearanceState.custom;
+  return `
+    <div class="settings-card">
+      <h3>Appearance</h3>
+      <div class="theme-mode-tabs">
+        <button type="button" class="theme-mode-tab ${m === 'dynamic' ? 'active' : ''}" data-theme-mode="dynamic">Dynamic (Cover Art)</button>
+        <button type="button" class="theme-mode-tab ${m === 'builtin' ? 'active' : ''}" data-theme-mode="builtin">Built-in Themes</button>
+        <button type="button" class="theme-mode-tab ${m === 'custom' ? 'active' : ''}" data-theme-mode="custom">Custom Theme</button>
+      </div>
+
+      ${m === 'dynamic' ? `
+        <div style="font-size:13px;color:var(--text-muted);">Automatically adapts accent and subtle surface tints to the currently playing track's album cover. Falls back to OLED Black when nothing is playing.</div>
+      ` : ''}
+
+      ${m === 'builtin' ? `
+        <div class="theme-preset-grid">${presetsHtml}</div>
+        <div class="form-row" style="margin-bottom:4px;">
+          <label>Accent Override</label>
+          <div class="accent-swatch-row">
+            <button type="button" class="btn btn-xs" id="btn-accent-default">Theme Default</button>
+            ${accentsHtml}
+            <input type="color" id="input-accent-custom" value="${isValidHex(appearanceState.accentHex) ? appearanceState.accentHex : '#ffffff'}" title="Custom accent hex" />
+          </div>
+        </div>
+      ` : ''}
+
+      ${m === 'custom' ? `
+        <div class="custom-color-grid">
+          ${[
+            ['bg', 'Background'],
+            ['surface', 'Surface'],
+            ['surface2', 'Raised'],
+            ['border', 'Border'],
+            ['text', 'Text'],
+            ['muted', 'Muted'],
+            ['accent', 'Accent'],
+            ['danger', 'Danger'],
+          ].map(([key, label]) => `
+            <label class="color-picker-item">
+              <span>${label}</span>
+              <input type="color" data-custom-color="${key}" value="${c[key]}" />
+            </label>
+          `).join('')}
+        </div>
+        <div class="form-row">
+          <label>Mobile Share Code (<code>MT1.*</code>)</label>
+          <textarea id="theme-mt1-box" class="theme-code-input" placeholder="Paste an MT1.* share code here to import…"></textarea>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-xs" id="btn-mt1-import">Import MT1 Code</button>
+          <button type="button" class="btn btn-xs" id="btn-mt1-export">Copy MT1 Code</button>
+          <button type="button" class="btn btn-xs" id="btn-custom-reset">Reset Colors</button>
+        </div>
+      ` : ''}
+
+      <details class="custom-css-details" ${appearanceState.customCssEnabled ? 'open' : ''}>
+        <summary>Advanced: Custom CSS</summary>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+          Injects custom CSS into the app. Press <code>Ctrl+Shift+Alt+C</code> (or <code>Cmd+Shift+Alt+C</code>) anytime to disable it if something looks broken.
+        </div>
+        <textarea id="custom-css-textarea" placeholder=":root { --radius-md: 16px; }">${esc(appearanceState.customCss || '')}</textarea>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-xs" id="btn-apply-css">Apply CSS</button>
+          <label style="font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="chk-css-enabled" ${appearanceState.customCssEnabled ? 'checked' : ''} />
+            Enabled
+          </label>
+          <button type="button" class="btn btn-xs" id="btn-reset-css">Reset CSS</button>
+        </div>
+      </details>
+    </div>
+  `;
+}
+
+function bindAppearanceCard(root) {
+  $$('.theme-mode-tab', root).forEach((btn) => {
+    btn.onclick = () => {
+      appearanceState.mode = btn.dataset.themeMode;
+      saveAppearanceState();
+      applyAppearance();
+      renderSettings(root);
+    };
+  });
+
+  $$('.theme-preset-card', root).forEach((btn) => {
+    btn.onclick = () => {
+      appearanceState.presetId = btn.dataset.presetId;
+      saveAppearanceState();
+      applyAppearance();
+      renderSettings(root);
+    };
+  });
+
+  const defAccent = $('#btn-accent-default', root);
+  if (defAccent) {
+    defAccent.onclick = () => {
+      appearanceState.accentHex = '';
+      saveAppearanceState();
+      applyAppearance();
+      renderSettings(root);
+    };
+  }
+  $$('.accent-dot', root).forEach((btn) => {
+    btn.onclick = () => {
+      appearanceState.accentHex = btn.dataset.accentHex;
+      saveAppearanceState();
+      applyAppearance();
+      renderSettings(root);
+    };
+  });
+  const accCustom = $('#input-accent-custom', root);
+  if (accCustom) {
+    accCustom.oninput = (e) => {
+      appearanceState.accentHex = e.target.value;
+      saveAppearanceState();
+      applyAppearance();
+    };
+  }
+
+  $$('[data-custom-color]', root).forEach((inp) => {
+    inp.oninput = (e) => {
+      const k = e.target.dataset.customColor;
+      appearanceState.custom[k] = e.target.value;
+      saveAppearanceState();
+      applyAppearance();
+    };
+  });
+
+  const btnImport = $('#btn-mt1-import', root);
+  if (btnImport) {
+    btnImport.onclick = () => {
+      try {
+        const raw = $('#theme-mt1-box', root).value;
+        appearanceState.custom = decodeMT1(raw);
+        saveAppearanceState();
+        applyAppearance();
+        renderSettings(root);
+        toast('Imported MT1 theme!');
+      } catch (err) {
+        toast(`Import failed: ${err.message}`);
+      }
+    };
+  }
+  const btnExport = $('#btn-mt1-export', root);
+  if (btnExport) {
+    btnExport.onclick = () => {
+      const code = encodeMT1(appearanceState.custom);
+      $('#theme-mt1-box', root).value = code;
+      navigator.clipboard?.writeText(code).catch(() => {});
+      toast('MT1 share code copied!');
+    };
+  }
+  const btnResetCustom = $('#btn-custom-reset', root);
+  if (btnResetCustom) {
+    btnResetCustom.onclick = () => {
+      appearanceState.custom = defaultCustomTheme();
+      saveAppearanceState();
+      applyAppearance();
+      renderSettings(root);
+      toast('Custom colors reset');
+    };
+  }
+
+  const btnApplyCss = $('#btn-apply-css', root);
+  if (btnApplyCss) {
+    btnApplyCss.onclick = () => {
+      appearanceState.customCss = $('#custom-css-textarea', root).value;
+      appearanceState.customCssEnabled = true;
+      saveAppearanceState();
+      applyCustomCss();
+      const chk = $('#chk-css-enabled', root);
+      if (chk) chk.checked = true;
+      toast('Custom CSS applied');
+    };
+  }
+  const chkCss = $('#chk-css-enabled', root);
+  if (chkCss) {
+    chkCss.onchange = (e) => {
+      appearanceState.customCssEnabled = e.target.checked;
+      saveAppearanceState();
+      applyCustomCss();
+      toast(e.target.checked ? 'Custom CSS enabled' : 'Custom CSS disabled');
+    };
+  }
+  const btnResetCss = $('#btn-reset-css', root);
+  if (btnResetCss) {
+    btnResetCss.onclick = () => {
+      appearanceState.customCss = '';
+      appearanceState.customCssEnabled = false;
+      saveAppearanceState();
+      applyCustomCss();
+      renderSettings(root);
+      toast('Custom CSS cleared');
+    };
+  }
+}
+
+/* ---- Custom animated dropdown helper ---- */
+function renderMonoSelectHtml(id, options, selectedValue) {
+  const cur = options.find((o) => o.value === selectedValue) || options[0];
+  return `
+    <div class="mono-select" id="${id}-wrap" data-value="${esc(cur.value)}">
+      <button type="button" class="mono-select-trigger" id="${id}-trigger" aria-haspopup="listbox" aria-expanded="false">
+        <span class="mono-select-label">${esc(cur.label)}</span>
+        <svg class="mono-select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="mono-select-menu" role="listbox">
+        ${options.map((o) => `
+          <button type="button" class="mono-select-option ${o.value === cur.value ? 'selected' : ''}" data-value="${esc(o.value)}" role="option" aria-selected="${o.value === cur.value}">
+            <span>${esc(o.label)}</span>
+            <span class="mono-select-check">✓</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>`;
+}
+
+function bindMonoSelect(id, root, onChange) {
+  const wrap = $(`#${id}-wrap`, root);
+  if (!wrap) return;
+  const trigger = $(`#${id}-trigger`, wrap);
+  const labelEl = $('.mono-select-label', wrap);
+
+  const closeAll = () => {
+    $$('.mono-select.open').forEach((el) => {
+      el.classList.remove('open');
+      $('.mono-select-trigger', el)?.setAttribute('aria-expanded', 'false');
+    });
+  };
+
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    const wasOpen = wrap.classList.contains('open');
+    closeAll();
+    if (!wasOpen) {
+      wrap.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
+    }
+  };
+
+  $$('.mono-select-option', wrap).forEach((opt) => {
+    opt.onclick = (e) => {
+      e.stopPropagation();
+      const val = opt.dataset.value;
+      const text = opt.querySelector('span')?.textContent || val;
+      wrap.dataset.value = val;
+      labelEl.textContent = text;
+      $$('.mono-select-option', wrap).forEach((o) => {
+        const sel = o === opt;
+        o.classList.toggle('selected', sel);
+        o.setAttribute('aria-selected', sel ? 'true' : 'false');
+      });
+      closeAll();
+      onChange?.(val, text);
+    };
+  });
+}
+
+document.addEventListener('click', () => {
+  $$('.mono-select.open').forEach((el) => {
+    el.classList.remove('open');
+    $('.mono-select-trigger', el)?.setAttribute('aria-expanded', 'false');
+  });
+});
+
+let currentRecentTab = 'songs'; // 'songs' | 'albums' | 'artists'
+
 function renderSettings(root) {
   const q = (state.library.quality || 'LOSSLESS').toLowerCase();
   const signedIn = state.account.signedIn;
@@ -2211,15 +2888,17 @@ function renderSettings(root) {
   root.innerHTML = `
     <h1 class="page-title">Settings</h1>
     <div class="settings-grid">
+      ${renderAppearanceCardHtml()}
+
       <div class="settings-card">
         <h3>Audio & Playback</h3>
         <div class="form-row">
           <label>Streaming Quality</label>
-          <select id="set-quality" class="select-input">
-            <option value="lossless" ${q === 'lossless' ? 'selected' : ''}>Lossless (FLAC, up to 24-bit)</option>
-            <option value="high" ${q === 'high' ? 'selected' : ''}>High (~320 kbps)</option>
-            <option value="low" ${q === 'low' ? 'selected' : ''}>Data Saver (lower bitrate)</option>
-          </select>
+          ${renderMonoSelectHtml('set-quality', [
+            { value: 'lossless', label: 'Lossless (FLAC, up to 24-bit)' },
+            { value: 'high', label: 'High (~320 kbps)' },
+            { value: 'low', label: 'Data Saver (lower bitrate)' },
+          ], q)}
         </div>
         <div class="toggle-row">
           <div>
@@ -2274,11 +2953,38 @@ function renderSettings(root) {
           <button id="btn-save-api" class="btn btn-primary">Save API Root</button>
           <button id="btn-reset-api" class="btn">Reset Default</button>
         </div>
-        <div style="margin-top:16px;font-size:12px;color:#666;">Monochrome Desktop v0.2.30 · Powered by native Rust <code>mono_core</code></div>
+        <div style="margin-top:16px;font-size:12px;color:var(--text-dim);">Monochrome Desktop v0.2.31 · Powered by native Rust <code>mono_core</code></div>
+      </div>
+
+      <div class="settings-card">
+        <h3>Window & System Tray</h3>
+        <div class="form-row">
+          <label>When closing the window</label>
+          ${renderMonoSelectHtml('set-close-behavior', [
+            { value: 'ask', label: 'Ask every time' },
+            { value: 'tray', label: 'Minimize to system tray' },
+            { value: 'quit', label: 'Quit app' },
+          ], closeBehaviorMode)}
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);">Minimizing to the tray keeps music playing in the background. Right-click the tray icon for playback controls.</div>
+      </div>
+
+      <div class="settings-card">
+        <h3>Updates</h3>
+        <div class="form-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <label style="margin:0;display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="set-auto-updates" ${autoCheckUpdates ? 'checked' : ''} />
+            Check for updates automatically on startup
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;">
+          <button id="btn-check-updates" class="btn btn-primary" type="button">Check for updates</button>
+          <span id="update-status-text" style="font-size:12.5px;color:var(--text-muted);">Current version: v0.2.31</span>
+        </div>
       </div>
     </div>`;
 
-  $('#set-quality', root).onchange = (e) => { window.mono.call('library.set_quality', { quality: e.target.value }); toast(`Quality set to ${e.target.value}`); };
+  bindMonoSelect('set-quality', root, (val) => { window.mono.call('library.set_quality', { quality: val }); toast(`Quality set to ${val}`); });
   $('#set-autoplay', root).onchange = (e) => window.mono.call('library.set_autoplay', { on: e.target.checked });
   $('#set-connect-enabled', root).onchange = (e) => {
     state.connectEnabled = e.target.checked;
@@ -2325,6 +3031,26 @@ function renderSettings(root) {
     const res = await window.mono.call('settings.set_api_root', { root: null });
     state.apiRoot = res.apiRoot; $('#set-api-root', root).value = res.apiRoot; toast('API root reset to default');
   };
+
+  bindAppearanceCard(root);
+
+  bindMonoSelect('set-close-behavior', root, (val, label) => {
+    closeBehaviorMode = val;
+    try { localStorage.setItem('mono.closeBehavior', closeBehaviorMode); } catch {}
+    window.mono.setCloseBehavior?.(closeBehaviorMode);
+    toast(`Close behavior: ${label}`);
+  });
+  const chkUpd = $('#set-auto-updates', root);
+  if (chkUpd) {
+    chkUpd.onchange = (e) => {
+      autoCheckUpdates = e.target.checked;
+      try { localStorage.setItem('mono.autoCheckUpdates', autoCheckUpdates ? '1' : '0'); } catch {}
+    };
+  }
+  const btnUpd = $('#btn-check-updates', root);
+  if (btnUpd) {
+    btnUpd.onclick = () => runUpdateCheck(true, $('#update-status-text', root));
+  }
 }
 
 /* ==================== Right Drawer ==================== */
@@ -2511,6 +3237,22 @@ function bindGlobalControls() {
     toggleBtn.title = collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)';
     try { localStorage.setItem('mono.sidebarCollapsed', collapsed ? '1' : '0'); } catch {}
   };
+  const brandExpandBtn = $('#btn-brand-expand');
+  if (brandExpandBtn) {
+    brandExpandBtn.onclick = () => {
+      if (sidebarEl.classList.contains('collapsed')) {
+        setSidebarCollapsed(false);
+      }
+    };
+  }
+  const applyResponsiveSidebar = () => {
+    if (window.innerWidth <= 1040 && !sidebarEl.classList.contains('collapsed')) {
+      sidebarEl.classList.add('collapsed');
+      toggleBtn.title = 'Expand sidebar (Ctrl+B)';
+    }
+  };
+  window.addEventListener('resize', applyResponsiveSidebar);
+  applyResponsiveSidebar();
   try { if (localStorage.getItem('mono.sidebarCollapsed') === '1') setSidebarCollapsed(true); } catch {}
   toggleBtn.onclick = () => setSidebarCollapsed(!sidebarEl.classList.contains('collapsed'));
 
@@ -2590,6 +3332,8 @@ function bindGlobalControls() {
 
   // Player controls (Bottom bar + Focus Mode)
   const doLike = () => { const t = currentTrack(); if (t) window.mono.call('library.toggle_like', { track: t }); };
+  if ($('#btn-player-dl')) $('#btn-player-dl').onclick = triggerCurrentTrackDownload;
+  if ($('#btn-focus-dl')) $('#btn-focus-dl').onclick = triggerCurrentTrackDownload;
   const doShuffle = () => {
     state.shuffle = !state.shuffle;
     resetPreload();
@@ -2794,6 +3538,14 @@ function bindGlobalControls() {
     if (e.key === 'Escape') {
       closeProfileMenu();
       if (state.focusOpen) { closeFocusMode(); return; }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.altKey && e.key.toLowerCase() === 'c') {
+      e.preventDefault();
+      appearanceState.customCssEnabled = false;
+      saveAppearanceState();
+      applyCustomCss();
+      toast('Custom CSS disabled (safe mode)');
+      return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
       e.preventDefault(); $('#btn-toggle-sidebar').click(); return;
@@ -3000,10 +3752,26 @@ setInterval(() => {
 
 /* ==================== Boot ==================== */
 async function boot() {
+  applyAppearance();
+  window.mono.setCloseBehavior?.(closeBehaviorMode);
   bindGlobalControls();
+  if (autoCheckUpdates) {
+    setTimeout(() => runUpdateCheck(false, null), 4000);
+  }
 
   window.mono.onEvent((msg) => {
     const { event, data } = msg;
+    if (event === 'close_behavior_changed' && data?.mode) {
+      closeBehaviorMode = data.mode;
+      try { localStorage.setItem('mono.closeBehavior', closeBehaviorMode); } catch {}
+      return;
+    }
+    if (event === 'tray_action' && data?.action) {
+      if (data.action === 'toggle') $('#btn-play')?.click();
+      else if (data.action === 'next') $('#btn-next')?.click();
+      else if (data.action === 'prev') $('#btn-prev')?.click();
+      return;
+    }
     if (event === 'library' && data?.state) {
       state.library = data.state;
       updatePlayerUI();
@@ -3023,6 +3791,7 @@ async function boot() {
       updateBadges();
       if (currentRoute().name === 'downloads') renderDownloads($('#view-container'));
     } else if (event === 'download_progress' && data) {
+      updateCurrentDownloadButtons();
       const it = (state.downloads.items || []).find((x) => x.track?.id === data.trackId);
       if (it) { it.bytes = data.bytes; it.total = data.total; }
       if (currentRoute().name === 'downloads') renderDownloads($('#view-container'));
