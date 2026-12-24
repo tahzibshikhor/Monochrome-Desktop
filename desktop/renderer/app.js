@@ -582,12 +582,18 @@ function updatePlayStateIcons(isPlaying) {
   $('#focus-icon-play').classList.toggle('hidden', isPlaying);
   $('#focus-icon-pause').classList.toggle('hidden', !isPlaying);
   $('#focus-vinyl').classList.toggle('spinning', isPlaying);
+  const t = currentTrack();
+  window.mono.updateTrayState?.({
+    title: t?.title || 'Not Playing',
+    artist: t ? (t.artists || []).map((a) => a.name).join(', ') : '',
+    playing: Boolean(isPlaying),
+  });
 }
 
 
 function isTrackDownloaded(trackId) {
   if (!trackId) return false;
-  return (state.downloads.items || []).some((it) => it.track?.id === trackId && it.state === 'done');
+  return (state.downloads.items || []).some((it) => it.track?.id === trackId && (it.state === 'completed' || it.state === 'done'));
 }
 
 function updateCurrentDownloadButtons() {
@@ -2953,7 +2959,7 @@ function renderSettings(root) {
           <button id="btn-save-api" class="btn btn-primary">Save API Root</button>
           <button id="btn-reset-api" class="btn">Reset Default</button>
         </div>
-        <div style="margin-top:16px;font-size:12px;color:var(--text-dim);">Monochrome Desktop v0.2.31 · Powered by native Rust <code>mono_core</code></div>
+        <div style="margin-top:16px;font-size:12px;color:var(--text-dim);">Monochrome Desktop v0.2.32 · Powered by native Rust <code>mono_core</code></div>
       </div>
 
       <div class="settings-card">
@@ -2979,7 +2985,7 @@ function renderSettings(root) {
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;">
           <button id="btn-check-updates" class="btn btn-primary" type="button">Check for updates</button>
-          <span id="update-status-text" style="font-size:12.5px;color:var(--text-muted);">Current version: v0.2.31</span>
+          <span id="update-status-text" style="font-size:12.5px;color:var(--text-muted);">Current version: v0.2.32</span>
         </div>
       </div>
     </div>`;
@@ -3761,6 +3767,10 @@ async function boot() {
 
   window.mono.onEvent((msg) => {
     const { event, data } = msg;
+    if (event === 'challenge_error' && data?.message) {
+      toast(data.message);
+      return;
+    }
     if (event === 'close_behavior_changed' && data?.mode) {
       closeBehaviorMode = data.mode;
       try { localStorage.setItem('mono.closeBehavior', closeBehaviorMode); } catch {}

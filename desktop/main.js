@@ -18,7 +18,7 @@ const { spawn } = require('child_process');
 const readline = require('readline');
 const { pathToFileURL } = require('url');
 
-const APP_VERSION = app.getVersion() || '0.2.31';
+const APP_VERSION = app.getVersion() || '0.2.32';
 const GITHUB_REPO = 'tahzibshikhor/Monochrome-Desktop';
 
 protocol.registerSchemesAsPrivileged([
@@ -99,7 +99,7 @@ function startBridge() {
       return;
     }
 
-    if (msg.event === 'challenge_state') {
+    if (msg.event === 'challenge' || msg.event === 'challenge_state') {
       handleChallengeState(msg.data?.state || 'idle');
     }
     emitRenderer(msg);
@@ -135,7 +135,7 @@ function callBridge(method, params = {}) {
 }
 
 function handleChallengeState(state) {
-  if (state === 'solving' || state === 'interactive') {
+  if (state === 'running' || state === 'solving' || state === 'interactive') {
     if (!challengeWindow || challengeWindow.isDestroyed()) {
       challengeWindow = new BrowserWindow({
         width: 460,
@@ -153,13 +153,31 @@ function handleChallengeState(state) {
       challengeWindow.on('closed', () => {
         challengeWindow = null;
       });
-      challengeWindow.loadURL(challengeUrl).catch(() => {});
+      challengeWindow.webContents.on('did-fail-load', (_evt, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3) return;
+        const msg = `Security check failed to load (${errorDescription || errorCode}). Check your network, VPN, DNS, or firewall blocking ${validatedURL || challengeUrl}.`;
+        process.stderr.write(`[mono-challenge] ${msg}\n`);
+        emitRenderer({ event: 'challenge_error', data: { message: msg } });
+        callBridge('session.on_challenge_error', {}).catch(() => {});
+      });
+      challengeWindow.loadURL(challengeUrl).catch((err) => {
+        const msg = `Security check could not open (${err?.message || 'load error'}). Check your network, VPN, or DNS.`;
+        process.stderr.write(`[mono-challenge] ${msg}\n`);
+        emitRenderer({ event: 'challenge_error', data: { message: msg } });
+        callBridge('session.on_challenge_error', {}).catch(() => {});
+      });
     }
     if (state === 'interactive' && challengeWindow && !challengeWindow.isDestroyed()) {
       challengeWindow.show();
       challengeWindow.focus();
     }
   } else if (state === 'idle' || state === 'failed') {
+    if (state === 'failed') {
+      emitRenderer({
+        event: 'challenge_error',
+        data: { message: 'Security check failed. Playback requires monochrome.st to load cleanly.' },
+      });
+    }
     if (challengeWindow && !challengeWindow.isDestroyed()) {
       challengeWindow.close();
       challengeWindow = null;
@@ -435,57 +453,120 @@ function checkForUpdates() {
   });
 }
 
+function nonEmptyStr(val) {
+  if (val === undefined || val === null) return '';
+  const s = String(val).trim();
+  return s;
+}
+
+function parseNum(val) {
+  if (val === undefined || val === null || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
+
+function parseArtistRefsJs(raw) {
+  if (!raw || typeof raw !== 'object') return [];
+  const list = [];
+  if (Array.isArray(raw.artists)) {
+    for (const a of raw.artists) {
+      if (!a || typeof a !== 'object') continue;
+      const name = nonEmptyStr(a.displayName) || nonEmptyStr(a.name);
+      if (!name) continue;
+      const id = nonEmptyStr(a.artistId) || nonEmptyStr(a.id);
+      list.push({ id, name });
+    }
+  }
+  if (list.length > 0) return list;
+
+  if (Array.isArray(raw.artistNames)) {
+    const ids = Array.isArray(raw.artistIds) ? raw.artistIds.map((v) => nonEmptyStr(v)) : [];
+    for (let i = 0; i < raw.artistNames.length; i++) {
+      const name = nonEmptyStr(raw.artistNames[i]);
+      if (!name) continue;
+      list.push({ id: ids[i] || '', name });
+    }
+    if (list.length > 0) return list;
+  }
+
+  if (raw.artist && typeof raw.artist === 'object') {
+    const name = nonEmptyStr(raw.artist.displayName) || nonEmptyStr(raw.artist.name);
+    if (name) {
+      const id = nonEmptyStr(raw.artist.artistId) || nonEmptyStr(raw.artist.id);
+      return [{ id, name }];
+    }
+  }
+  return [];
+}
+
 function parseArtistJs(raw) {
-  if (!raw || raw.id === undefined || raw.id === null) return null;
-  const img = raw.picture || raw.avatar || raw.image || '';
-  return {
-    id: String(raw.id),
-    name: String(raw.name || ''),
-    picture: img && !img.startsWith('http') ? '' : String(img || ''),
-  };
+  if (!raw || typeof raw !== 'object') return null;
+  const id = nonEmptyStr(raw.artistId) || nonEmptyStr(raw.id);
+  const name = nonEmptyStr(raw.displayName) || nonEmptyStr(raw.name);
+  if (!id || !name) return null;
+  const img = nonEmptyStr(raw.avatar) || nonEmptyStr(raw.picture) || nonEmptyStr(raw.image);
+  const out = { id, name };
+  if (img && img.startsWith('http')) out.avatar = img;
+  return out;
 }
 
 function parseAlbumJs(raw) {
-  if (!raw || raw.id === undefined || raw.id === null) return null;
-  const artists = Array.isArray(raw.artists)
-    ? raw.artists.map(parseArtistJs).filter(Boolean)
-    : raw.artist
-      ? [parseArtistJs(raw.artist)].filter(Boolean)
-      : [];
-  const cov = raw.cover || raw.artwork || raw.image || '';
-  return {
-    id: String(raw.id),
-    title: String(raw.title || raw.name || ''),
-    cover: String(cov || ''),
-    releaseDate: String(raw.releaseDate || raw.year || ''),
-    numberOfTracks: Number(raw.numberOfTracks || raw.trackCount || 0) || 0,
-    artist: artists[0]?.name || '',
-    artists,
+  if (!raw || typeof raw !== 'object') return null;
+  const id = nonEmptyStr(raw.releaseId) || nonEmptyStr(raw.id);
+  const title = nonEmptyStr(raw.title) || nonEmptyStr(raw.name);
+  if (!id || !title) return null;
+  const out = {
+    id,
+    title,
+    artists: parseArtistRefsJs(raw),
     explicit: Boolean(raw.explicit),
   };
+  const artwork = nonEmptyStr(raw.artwork) || nonEmptyStr(raw.cover) || nonEmptyStr(raw.image);
+  if (artwork) out.artwork = artwork;
+  const releaseDate = nonEmptyStr(raw.releaseDate) || nonEmptyStr(raw.year);
+  if (releaseDate) out.releaseDate = releaseDate;
+  const type = nonEmptyStr(raw.releaseType) || nonEmptyStr(raw.type);
+  if (type) out.type = type;
+  const label = nonEmptyStr(raw.label);
+  if (label) out.label = label;
+  const trackCount = parseNum(raw.trackCount ?? raw.numberOfTracks);
+  if (trackCount !== null) out.trackCount = trackCount;
+  return out;
 }
 
 function parseTrackJs(raw) {
-  if (!raw || raw.id === undefined || raw.id === null) return null;
-  const artists = Array.isArray(raw.artists)
-    ? raw.artists.map(parseArtistJs).filter(Boolean)
-    : raw.artist
-      ? [parseArtistJs(raw.artist)].filter(Boolean)
-      : [];
+  if (!raw || typeof raw !== 'object') return null;
+  const id = nonEmptyStr(raw.trackId) || nonEmptyStr(raw.id);
+  const title = nonEmptyStr(raw.title);
+  if (!id || !title) return null;
   const albumObj = raw.album || raw.release || null;
-  const cov = raw.cover || albumObj?.cover || raw.artwork || '';
-  return {
-    id: String(raw.id),
-    title: String(raw.title || ''),
-    duration: Number(raw.duration || 0) || 0,
-    album: String(albumObj?.title || raw.albumTitle || ''),
-    albumId: albumObj?.id !== undefined && albumObj?.id !== null ? String(albumObj.id) : '',
-    cover: String(cov || ''),
-    artist: artists.map((a) => a.name).join(', '),
-    artists,
+  const albumId = nonEmptyStr(raw.releaseId) || nonEmptyStr(albumObj?.releaseId) || nonEmptyStr(albumObj?.id);
+  const albumTitle =
+    nonEmptyStr(raw.albumTitle) || nonEmptyStr(raw.releaseTitle) || nonEmptyStr(albumObj?.title);
+  const artwork =
+    nonEmptyStr(raw.artwork) ||
+    nonEmptyStr(raw.cover) ||
+    nonEmptyStr(albumObj?.artwork) ||
+    nonEmptyStr(albumObj?.cover);
+  const durationMs = parseNum(raw.duration ?? raw.durationMs) ?? 0;
+  const out = {
+    id,
+    title,
+    artists: parseArtistRefsJs(raw),
+    durationMs: durationMs > 0 ? durationMs : 0,
     explicit: Boolean(raw.explicit),
-    audioQuality: String(raw.audioQuality || 'LOSSLESS'),
+    playable: raw.playable === undefined || raw.playable === null ? true : Boolean(raw.playable),
   };
+  if (albumId) out.albumId = albumId;
+  if (albumTitle) out.albumTitle = albumTitle;
+  if (artwork) out.artwork = artwork;
+  const trackNumber = parseNum(raw.trackNumber);
+  if (trackNumber !== null) out.trackNumber = trackNumber;
+  const discNumber = parseNum(raw.discNumber);
+  if (discNumber !== null) out.discNumber = discNumber;
+  const isrc = nonEmptyStr(raw.isrc);
+  if (isrc) out.isrc = isrc;
+  return out;
 }
 
 function httpGetJsonOnce(urlStr, timeoutMs = 8000, redirectsLeft = 3) {

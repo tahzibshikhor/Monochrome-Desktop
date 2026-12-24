@@ -1,3 +1,11 @@
+## v0.2.32
+
+- **Fresh-install playback & download fix (critical):** Fixed the Turnstile challenge event mismatch between `mono-desktop-bridge.rs` and `main.js`. The Rust bridge emits event `"challenge"` with state `"running"`, while `main.js` was listening for `"challenge_state"` and checking `"solving"`—so the hidden security check window never opened on a fresh session, causing both playback and downloads to hang for 90 seconds while search kept working.
+- **Search parser fix:** Fixed `directCatalogSearch` in `main.js` to match `mono_core`'s `core/src/catalog.rs` field-for-field (`artistId`, `displayName`, `artistIds`/`artistNames` fallback, `releaseId` → `albumId`, `albumTitle`, `artwork`, `durationMs`, `releaseType`, `trackCount`, `avatar`, `trackNumber`, `discNumber`, `playable`, `isrc`). Fixes `"Unknown artist"` showing on search results when the API omits `raw.id` on nested artist entries.
+- **Security check error reporting:** Surface a clear toast notification and stderr log when the hidden Turnstile challenge (`monochrome.st/challenge`) fails to load (e.g., due to VPN, DNS, or firewall blocking) instead of failing silently.
+- **Download status fix:** Fixed `isTrackDownloaded()` checking `'done'` instead of `mono_core`'s `'completed'` state.
+- **System tray sync:** Kept the tray Play/Pause label in sync when pausing or resuming the current track.
+
 ## Monochrome Desktop v0.2.31
 
 ### Highlights
